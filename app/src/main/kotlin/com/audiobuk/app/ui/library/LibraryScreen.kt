@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -36,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -54,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.audiobuk.app.R
 import com.audiobuk.app.data.local.entity.BookEntity
+import com.audiobuk.app.playback.PlaybackState
 import com.audiobuk.app.ui.common.BookCoverImage
 
 private val IMPORT_MIME_TYPES = arrayOf(
@@ -67,6 +72,7 @@ private val IMPORT_MIME_TYPES = arrayOf(
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     onBookClick: (Long) -> Unit,
+    onOpenPlayer: (Long) -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -103,6 +109,17 @@ fun LibraryScreen(
                     }
                 },
             )
+        },
+        bottomBar = {
+            val active = uiState.activePlayback
+            val activeBookId = active.bookId
+            if (active.hasActiveBook && activeBookId != null) {
+                MiniPlayerBar(
+                    playback = active,
+                    onClick = { onOpenPlayer(activeBookId) },
+                    onTogglePlayPause = { viewModel.toggleMiniPlayerPlayPause() },
+                )
+            }
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
@@ -191,6 +208,71 @@ fun LibraryScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun MiniPlayerBar(
+    playback: PlaybackState,
+    onClick: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+) {
+    val progress = if (playback.durationMs > 0L) {
+        (playback.positionMs.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    Surface(
+        tonalElevation = 6.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .navigationBarsPadding(),
+    ) {
+        Column {
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BookCoverImage(
+                    coverPath = playback.coverPath,
+                    contentDescription = playback.bookTitle,
+                    modifier = Modifier.size(44.dp),
+                    placeholderIcon = Icons.Filled.Headphones,
+                    placeholderIconSize = 22.dp,
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = playback.chapterTitle.ifBlank { playback.bookTitle },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = playback.bookTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = onTogglePlayPause) {
+                    Icon(
+                        imageVector = if (playback.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (playback.isPlaying) "Pause" else "Play",
+                    )
+                }
+            }
+        }
     }
 }
 

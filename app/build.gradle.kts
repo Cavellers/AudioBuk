@@ -91,4 +91,6 @@ dependencies {
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.commons.compress)
   implementation(libs.sherpa.onnx)
+  implementation(libs.androidx.media3.exoplayer)
+  implementation(libs.androidx.media3.session)
 }

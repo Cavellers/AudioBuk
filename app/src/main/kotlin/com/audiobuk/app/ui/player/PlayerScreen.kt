@@ -1,8 +1,11 @@
 package com.audiobuk.app.ui.player
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -11,51 +14,91 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.audiobuk.app.data.local.entity.ChapterEntity
+import com.audiobuk.app.data.model.ChapterCacheStatus
+import com.audiobuk.app.playback.PlaybackSpeedConfig
 import com.audiobuk.app.ui.common.BookCoverImage
 import com.audiobuk.app.ui.common.formatPlaybackTime
 import java.util.Locale
+import kotlin.math.abs
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlayerScreen(
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var showSpeedSheet by remember { mutableStateOf(false) }
+    var showChaptersSheet by remember { mutableStateOf(false) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubPositionMs by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(uiState.errorMessage) {
+        val err = uiState.errorMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(err)
+        viewModel.clearPlaybackError()
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -71,6 +114,16 @@ fun PlayerScreen(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
                         )
+                    }
+                },
+                actions = {
+                    if (uiState.chapters.isNotEmpty()) {
+                        IconButton(onClick = { showChaptersSheet = true }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
+                                contentDescription = "Chapters",
+                            )
+                        }
                     }
                 },
             )
@@ -102,29 +155,37 @@ fun PlayerScreen(
 
             else -> {
                 val chapter = uiState.currentChapter
-                val durationMs = chapter?.durationMs ?: 0L
-                val positionMs = book.currentPositionMs.coerceIn(0L, durationMs.coerceAtLeast(1L))
-                val progress = if (durationMs > 0L) positionMs.toFloat() / durationMs.toFloat() else 0f
+                val durationMs = uiState.durationMs
+                val displayedPositionMs = if (isScrubbing) {
+                    scrubPositionMs.toLong()
+                } else {
+                    uiState.positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L))
+                }
+                val sliderValue = if (durationMs > 0L) {
+                    (displayedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
 
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     BookCoverImage(
                         coverPath = book.coverPath,
                         contentDescription = book.title,
                         modifier = Modifier
-                            .fillMaxWidth(0.66f)
-                            .aspectRatio(0.72f),
+                            .fillMaxWidth(0.58f)
+                            .aspectRatio(0.74f),
                         shape = MaterialTheme.shapes.extraLarge,
                         placeholderIcon = Icons.Filled.Headphones,
-                        placeholderIconSize = 88.dp,
+                        placeholderIconSize = 80.dp,
                     )
 
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(20.dp))
 
                     Text(
                         text = chapter?.title ?: "No chapter selected",
@@ -133,23 +194,48 @@ fun PlayerScreen(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (book.author.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = book.author,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = buildString {
+                            if (uiState.chapters.isNotEmpty()) {
+                                append("Chapter ${uiState.selectedChapterIndex + 1} of ${uiState.chapters.size}")
+                            }
+                            if (book.author.isNotBlank()) {
+                                if (isNotEmpty()) append(" • ")
+                                append(book.author)
+                            }
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    if (chapter != null && chapter.cacheStatus != ChapterCacheStatus.CACHED) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        ChapterCacheBanner(
+                            chapter = chapter,
+                            onGenerateClick = { viewModel.cacheCurrentChapter(autoPlayWhenReady = true) },
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     Slider(
-                        value = progress,
-                        onValueChange = {},
-                        enabled = durationMs > 0L,
+                        value = sliderValue,
+                        onValueChange = { fraction ->
+                            if (durationMs > 0L) {
+                                isScrubbing = true
+                                scrubPositionMs = fraction * durationMs
+                            }
+                        },
+                        onValueChangeFinished = {
+                            if (isScrubbing) {
+                                viewModel.seekTo(scrubPositionMs.toLong())
+                                isScrubbing = false
+                            }
+                        },
+                        enabled = uiState.isCurrentChapterActive && durationMs > 0L,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(
@@ -157,7 +243,7 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = formatPlaybackTime(positionMs),
+                            text = formatPlaybackTime(displayedPositionMs),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -168,42 +254,65 @@ fun PlayerScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = {}) {
+                        IconButton(
+                            onClick = { viewModel.previousChapter() },
+                            enabled = uiState.hasPreviousChapter || uiState.positionMs > 5_000L,
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.SkipPrevious,
                                 contentDescription = "Previous chapter",
                             )
                         }
-                        IconButton(onClick = {}) {
+                        IconButton(
+                            onClick = { viewModel.rewind15Seconds() },
+                            enabled = uiState.isCurrentChapterActive,
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.Replay10,
                                 contentDescription = "Rewind 15 seconds",
                             )
                         }
                         FilledIconButton(
-                            onClick = {},
+                            onClick = { viewModel.togglePlayPause() },
                             modifier = Modifier.size(64.dp),
+                            enabled = chapter != null &&
+                                chapter.cacheStatus != ChapterCacheStatus.GENERATING &&
+                                chapter.cacheStatus != ChapterCacheStatus.QUEUED,
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "Play",
-                                modifier = Modifier.size(36.dp),
-                            )
+                            if (uiState.isBuffering) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(28.dp),
+                                    strokeWidth = 3.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (uiState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (uiState.isPlaying) "Pause" else "Play",
+                                    modifier = Modifier.size(36.dp),
+                                )
+                            }
                         }
-                        IconButton(onClick = {}) {
+                        IconButton(
+                            onClick = { viewModel.forward30Seconds() },
+                            enabled = uiState.isCurrentChapterActive,
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.Forward30,
                                 contentDescription = "Forward 30 seconds",
                             )
                         }
-                        IconButton(onClick = {}) {
+                        IconButton(
+                            onClick = { viewModel.nextChapter() },
+                            enabled = uiState.hasNextChapter,
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.SkipNext,
                                 contentDescription = "Next chapter",
@@ -217,15 +326,13 @@ fun PlayerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                     ) {
-                        TextButton(onClick = {}) {
+                        TextButton(onClick = { showSpeedSheet = true }) {
                             Icon(
                                 imageVector = Icons.Filled.Speed,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
-                            Text(
-                                text = String.format(Locale.US, " %.2gx", book.playbackSpeed),
-                            )
+                            Text(text = String.format(Locale.US, " %.2gx", uiState.playbackSpeed))
                         }
                         TextButton(onClick = {}) {
                             Icon(
@@ -245,6 +352,208 @@ fun PlayerScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (showSpeedSheet) {
+        ModalBottomSheet(onDismissRequest = { showSpeedSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = "Playback Speed",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = String.format(Locale.US, "%.2fx", uiState.playbackSpeed),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Slider(
+                    value = uiState.playbackSpeed,
+                    onValueChange = { viewModel.setPlaybackSpeed(it) },
+                    valueRange = PlaybackSpeedConfig.MIN_SPEED..PlaybackSpeedConfig.MAX_SPEED,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PlaybackSpeedConfig.presets.forEach { preset ->
+                        FilterChip(
+                            selected = abs(uiState.playbackSpeed - preset) < 0.01f,
+                            onClick = { viewModel.setPlaybackSpeed(preset) },
+                            label = { Text(String.format(Locale.US, "%.2gx", preset)) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+
+    if (showChaptersSheet) {
+        ModalBottomSheet(onDismissRequest = { showChaptersSheet = false }) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Chapters",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(380.dp),
+                ) {
+                    items(items = uiState.chapters, key = { it.id }) { chapter ->
+                        val isSelected = chapter.chapterIndex == uiState.selectedChapterIndex
+                        ListItem(
+                            modifier = Modifier.clickable {
+                                viewModel.selectChapter(chapter.chapterIndex)
+                                showChaptersSheet = false
+                            },
+                            headlineContent = {
+                                Text(
+                                    text = chapter.title,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    text = when (chapter.cacheStatus) {
+                                        ChapterCacheStatus.CACHED -> "Cached • ${formatPlaybackTime(chapter.durationMs)}"
+                                        ChapterCacheStatus.GENERATING -> "Generating audio..."
+                                        ChapterCacheStatus.QUEUED -> "Queued"
+                                        ChapterCacheStatus.FAILED -> "Synthesis failed"
+                                        ChapterCacheStatus.NOT_CACHED -> "Not cached"
+                                    },
+                                )
+                            },
+                            trailingContent = {
+                                if (chapter.cacheStatus == ChapterCacheStatus.CACHED) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = "Cached",
+                                        tint = MaterialTheme.colorScheme.tertiary,
+                                    )
+                                }
+                            },
+                        )
+                        HorizontalDivider()
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+
+    if (uiState.showVoiceRequiredDialog) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissVoiceRequiredDialog() },
+            title = { Text("Offline voice required") },
+            text = {
+                Text("Download a free offline neural voice in Settings before generating chapter audio.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.dismissVoiceRequiredDialog()
+                        onOpenSettings()
+                    },
+                ) {
+                    Text("Open Settings")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissVoiceRequiredDialog() }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ChapterCacheBanner(
+    chapter: ChapterEntity,
+    onGenerateClick: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            when (chapter.cacheStatus) {
+                ChapterCacheStatus.GENERATING,
+                ChapterCacheStatus.QUEUED,
+                -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.5.dp,
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = if (chapter.cacheStatus == ChapterCacheStatus.GENERATING) {
+                                "Generating chapter audio..."
+                            } else {
+                                "Queued for audio synthesis..."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+
+                ChapterCacheStatus.NOT_CACHED,
+                ChapterCacheStatus.FAILED,
+                -> {
+                    Text(
+                        text = if (chapter.cacheStatus == ChapterCacheStatus.FAILED) {
+                            chapter.cacheError ?: "Audio generation failed"
+                        } else {
+                            "Chapter audio not cached yet"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Button(onClick = onGenerateClick) {
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (chapter.cacheStatus == ChapterCacheStatus.FAILED) "Retry" else "Generate")
+                    }
+                }
+
+                ChapterCacheStatus.CACHED -> Unit
             }
         }
     }

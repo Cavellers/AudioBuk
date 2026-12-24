@@ -10,6 +10,7 @@ import com.audiobuk.app.data.repository.BookImportManager
 import com.audiobuk.app.data.repository.LibraryRepository
 import com.audiobuk.app.data.tts.ChapterCacheScheduler
 import com.audiobuk.app.data.tts.VoiceModelManager
+import com.audiobuk.app.playback.AudiobookPlaybackController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +38,7 @@ class BookDetailViewModel(
     private val bookImportManager: BookImportManager,
     private val voiceModelManager: VoiceModelManager,
     private val chapterCacheScheduler: ChapterCacheScheduler,
+    private val playbackController: AudiobookPlaybackController,
 ) : ViewModel() {
     private val showVoiceRequiredDialog = MutableStateFlow(false)
 
@@ -94,6 +96,7 @@ class BookDetailViewModel(
 
     fun deleteBook(onDeleted: () -> Unit) {
         viewModelScope.launch {
+            playbackController.stopIfBookMatches(bookId)
             chapterCacheScheduler.cancelBookCaching(bookId)
             bookImportManager.deleteBook(bookId)
             onDeleted()

@@ -9,6 +9,7 @@ import com.audiobuk.app.data.tts.ChapterCacheScheduler
 import com.audiobuk.app.data.tts.ChapterSynthesizer
 import com.audiobuk.app.data.tts.SherpaOnnxSynthesizer
 import com.audiobuk.app.data.tts.VoiceModelManager
+import com.audiobuk.app.playback.AudiobookPlaybackController
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -18,4 +19,10 @@ class AppContainer(context: Context) {
     val voiceModelManager: VoiceModelManager = VoiceModelManager(appContext)
     val chapterSynthesizer: ChapterSynthesizer = SherpaOnnxSynthesizer(appContext, voiceModelManager)
     val chapterCacheScheduler: ChapterCacheScheduler = ChapterCacheScheduler(appContext, libraryRepository)
+    val playbackController: AudiobookPlaybackController = AudiobookPlaybackController(
+        context = appContext,
+        libraryRepository = libraryRepository,
+        chapterCacheScheduler = chapterCacheScheduler,
+        voiceModelManager = voiceModelManager,
+    )
 }
