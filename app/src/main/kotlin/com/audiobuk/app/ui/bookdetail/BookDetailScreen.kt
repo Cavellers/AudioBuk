@@ -65,7 +65,7 @@ import com.audiobuk.app.ui.common.formatPlaybackTime
 fun BookDetailScreen(
     viewModel: BookDetailViewModel,
     onBack: () -> Unit,
-    onOpenPlayer: (Long) -> Unit,
+    onOpenPlayer: (Long, Int?) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -187,7 +187,7 @@ fun BookDetailScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Button(
-                                        onClick = { onOpenPlayer(book.id) },
+                                        onClick = { onOpenPlayer(book.id, null) },
                                         modifier = Modifier.weight(1f),
                                     ) {
                                         Icon(
@@ -241,7 +241,7 @@ fun BookDetailScreen(
                         ChapterRow(
                             chapter = chapter,
                             isCurrent = chapter.chapterIndex == book.currentChapterIndex,
-                            onClick = { onOpenPlayer(book.id) },
+                            onClick = { onOpenPlayer(book.id, chapter.chapterIndex) },
                             onPreviewTextClick = { previewChapter = chapter },
                             onCacheClick = { viewModel.cacheChapter(chapter.id) },
                         )

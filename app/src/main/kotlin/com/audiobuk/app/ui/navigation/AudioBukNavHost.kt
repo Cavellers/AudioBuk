@@ -33,11 +33,13 @@ fun AudioBukNavHost(
                     LibraryViewModel(
                         libraryRepository = container.libraryRepository,
                         bookImportManager = container.bookImportManager,
+                        playbackController = container.playbackController,
                     )
                 }
                 LibraryScreen(
                     viewModel = viewModel,
                     onBookClick = { bookId -> backStack.add(BookDetailDestination(bookId)) },
+                    onOpenPlayer = { bookId -> backStack.add(PlayerDestination(bookId)) },
                     onSettingsClick = { backStack.add(SettingsDestination) },
                 )
             }
@@ -50,26 +52,36 @@ fun AudioBukNavHost(
                         bookImportManager = container.bookImportManager,
                         voiceModelManager = container.voiceModelManager,
                         chapterCacheScheduler = container.chapterCacheScheduler,
+                        playbackController = container.playbackController,
                     )
                 }
                 BookDetailScreen(
                     viewModel = viewModel,
                     onBack = { backStack.removeLastOrNull() },
-                    onOpenPlayer = { bookId -> backStack.add(PlayerDestination(bookId)) },
+                    onOpenPlayer = { bookId, chapterIndex ->
+                        backStack.add(PlayerDestination(bookId = bookId, initialChapterIndex = chapterIndex))
+                    },
                     onOpenSettings = { backStack.add(SettingsDestination) },
                 )
             }
 
             entry<PlayerDestination> { destination ->
-                val viewModel = viewModel<PlayerViewModel>(key = "player-${destination.bookId}") {
+                val viewModel = viewModel<PlayerViewModel>(
+                    key = "player-${destination.bookId}-${destination.initialChapterIndex}",
+                ) {
                     PlayerViewModel(
                         bookId = destination.bookId,
+                        initialChapterIndex = destination.initialChapterIndex,
                         libraryRepository = container.libraryRepository,
+                        playbackController = container.playbackController,
+                        chapterCacheScheduler = container.chapterCacheScheduler,
+                        voiceModelManager = container.voiceModelManager,
                     )
                 }
                 PlayerScreen(
                     viewModel = viewModel,
                     onBack = { backStack.removeLastOrNull() },
+                    onOpenSettings = { backStack.add(SettingsDestination) },
                 )
             }
 

@@ -10,7 +10,10 @@ data object LibraryDestination : NavKey
 data class BookDetailDestination(val bookId: Long) : NavKey
 
 @Serializable
-data class PlayerDestination(val bookId: Long) : NavKey
+data class PlayerDestination(
+    val bookId: Long,
+    val initialChapterIndex: Int? = null,
+) : NavKey
 
 @Serializable
 data object SettingsDestination : NavKey
