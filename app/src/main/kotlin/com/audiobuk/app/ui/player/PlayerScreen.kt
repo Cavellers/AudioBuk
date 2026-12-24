@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Spellcheck
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -87,6 +88,7 @@ import kotlin.math.abs
 fun PlayerScreen(
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
+    onOpenPronunciations: (Long) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -134,6 +136,14 @@ fun PlayerScreen(
                     }
                 },
                 actions = {
+                    uiState.book?.let { activeBook ->
+                        IconButton(onClick = { onOpenPronunciations(activeBook.id) }) {
+                            Icon(
+                                imageVector = Icons.Filled.Spellcheck,
+                                contentDescription = "Pronunciations",
+                            )
+                        }
+                    }
                     if (uiState.chapters.isNotEmpty()) {
                         IconButton(onClick = { showChaptersSheet = true }) {
                             Icon(

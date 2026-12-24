@@ -13,6 +13,8 @@ import com.audiobuk.app.ui.library.LibraryScreen
 import com.audiobuk.app.ui.library.LibraryViewModel
 import com.audiobuk.app.ui.player.PlayerScreen
 import com.audiobuk.app.ui.player.PlayerViewModel
+import com.audiobuk.app.ui.pronunciation.PronunciationsScreen
+import com.audiobuk.app.ui.pronunciation.PronunciationsViewModel
 import com.audiobuk.app.ui.settings.SettingsScreen
 import com.audiobuk.app.ui.settings.SettingsViewModel
 
@@ -67,6 +69,7 @@ fun AudioBukNavHost(
                             )
                         )
                     },
+                    onOpenPronunciations = { bookId -> backStack.add(PronunciationsDestination(bookId)) },
                     onOpenSettings = { backStack.add(SettingsDestination) },
                 )
             }
@@ -89,7 +92,24 @@ fun AudioBukNavHost(
                 PlayerScreen(
                     viewModel = viewModel,
                     onBack = { backStack.removeLastOrNull() },
+                    onOpenPronunciations = { bookId -> backStack.add(PronunciationsDestination(bookId)) },
                     onOpenSettings = { backStack.add(SettingsDestination) },
+                )
+            }
+
+            entry<PronunciationsDestination> { destination ->
+                val viewModel = viewModel<PronunciationsViewModel>(key = "pronunciations-${destination.bookId}") {
+                    PronunciationsViewModel(
+                        bookId = destination.bookId,
+                        libraryRepository = container.libraryRepository,
+                        playbackController = container.playbackController,
+                        previewPlayer = container.pronunciationPreviewPlayer,
+                        voiceModelManager = container.voiceModelManager,
+                    )
+                }
+                PronunciationsScreen(
+                    viewModel = viewModel,
+                    onBack = { backStack.removeLastOrNull() },
                 )
             }
 
