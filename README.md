@@ -55,3 +55,9 @@ To receive updates directly on your phone using [Obtainium](https://github.com/I
 
 ### `v1.0.1`
 - Initial signed release with PDF/EPUB import, offline neural voices, background chapter caching, speed control, sleep timer, and bookmarks.
+
+---
+
+## License
+
+AudioBuk is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE) for details.
