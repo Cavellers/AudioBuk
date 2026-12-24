@@ -20,6 +20,7 @@ import com.audiobuk.app.data.tts.ChapterSynthesizer
 import com.audiobuk.app.data.tts.ChapterTimeline
 import com.audiobuk.app.data.tts.InstalledVoiceFiles
 import com.audiobuk.app.data.tts.NarrationChunk
+import com.audiobuk.app.data.tts.PronunciationProcessor
 import com.audiobuk.app.data.tts.TextChunker
 import com.audiobuk.app.data.tts.VoiceModelManager
 import kotlinx.coroutines.CancellationException
@@ -157,7 +158,10 @@ class AudiobookPlaybackController(
             else -> 0L
         }
 
-        val chunks = TextChunker.chunkChapter(targetChapter.title, targetChapter.textContent)
+        val rules = libraryRepository.getEnabledPronunciationRules(book.id)
+        val spokenTitle = PronunciationProcessor.apply(targetChapter.title, rules)
+        val spokenBody = PronunciationProcessor.apply(targetChapter.textContent, rules)
+        val chunks = TextChunker.chunkChapter(spokenTitle, spokenBody)
         if (chunks.isEmpty()) {
             _playbackState.update { it.copy(errorMessage = "Chapter has no readable text.") }
             return false
@@ -322,6 +326,47 @@ class AudiobookPlaybackController(
         _playbackState.update { it.copy(errorMessage = null) }
     }
 
+    fun onBookPronunciationsChanged(bookId: Long) {
+        scope.launch {
+            val wasActiveBook = activeBook?.id == bookId
+            val chapter = activeChapter
+            val voice = activeVoice
+            val keepPlaying = wantPlaying || _playbackState.value.isPlaying
+            val resumeChunkIndex = currentChunkIndex()
+
+            if (wasActiveBook) {
+                cancelSession()
+                mediaController?.pause()
+                mediaController?.clearMediaItems()
+            }
+
+            chunkStore.deleteBookCache(bookId)
+            libraryRepository.clearBookChapterCache(bookId)
+
+            if (wasActiveBook && chapter != null && voice != null) {
+                val freshBook = libraryRepository.getBook(bookId) ?: return@launch
+                val rules = libraryRepository.getEnabledPronunciationRules(bookId)
+                val spokenTitle = PronunciationProcessor.apply(chapter.title, rules)
+                val spokenBody = PronunciationProcessor.apply(chapter.textContent, rules)
+                val chunks = TextChunker.chunkChapter(spokenTitle, spokenBody)
+                if (chunks.isEmpty()) return@launch
+
+                val timeline = ChapterTimeline(chunks)
+                startRollingSession(
+                    book = freshBook,
+                    chapter = chapter,
+                    totalChapters = activeTotalChapters,
+                    voice = voice,
+                    chunks = chunks,
+                    timeline = timeline,
+                    startChunkIndex = resumeChunkIndex.coerceIn(0, chunks.lastIndex),
+                    startOffsetInChunkMs = 0L,
+                    autoPlay = keepPlaying,
+                )
+            }
+        }
+    }
+
     fun stopIfBookMatches(bookId: Long) {
         if (activeBook?.id != bookId && _playbackState.value.bookId != bookId) return
         cancelSession()
@@ -346,9 +391,11 @@ class AudiobookPlaybackController(
 
         scope.launch {
             val freshBook = libraryRepository.getBook(book.id) ?: book
-            val chunks = activeChunks.ifEmpty {
-                TextChunker.chunkChapter(chapter.title, chapter.textContent)
-            }
+            val rules = libraryRepository.getEnabledPronunciationRules(freshBook.id)
+            val chunks = TextChunker.chunkChapter(
+                PronunciationProcessor.apply(chapter.title, rules),
+                PronunciationProcessor.apply(chapter.textContent, rules),
+            )
             if (chunks.isEmpty()) return@launch
 
             val cachedMap = chunkStore.loadCachedChunks(freshBook.id, newVoice.profile.id, chapter.id)
