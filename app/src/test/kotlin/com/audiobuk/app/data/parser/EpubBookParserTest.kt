@@ -102,6 +102,14 @@ class EpubBookParserTest {
         parser.parse(ByteArrayInputStream(epubBytes), fallbackTitle = "Locked")
     }
 
+    @Test(expected = BookParseException::class)
+    fun rejectsArchiveExceedingEntryLimit() = runTest {
+        val entries = (1..2005).associate { idx ->
+            "OEBPS/file_$idx.txt" to byteArrayOf(0x41)
+        }
+        parser.parse(ByteArrayInputStream(buildZip(entries)), fallbackTitle = "Oversized")
+    }
+
     private fun buildZip(files: Map<String, ByteArray>): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->

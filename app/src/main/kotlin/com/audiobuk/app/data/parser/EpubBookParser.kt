@@ -87,22 +87,32 @@ class EpubBookParser : BookParser {
 
     private fun readZipEntries(inputStream: InputStream): Map<String, ByteArray> {
         val result = LinkedHashMap<String, ByteArray>()
+        var totalArchiveBytes = 0L
+        var entryCount = 0
         ZipInputStream(inputStream).use { zip ->
             val buffer = ByteArray(8192)
             while (true) {
                 val entry = zip.nextEntry ?: break
+                entryCount++
+                if (entryCount > MAX_ARCHIVE_ENTRIES) {
+                    throw BookParseException("EPUB archive contains too many entries.")
+                }
                 if (!entry.isDirectory) {
                     val normalizedName = normalizePath(entry.name)
                     val out = ByteArrayOutputStream()
-                    var totalRead = 0
+                    var entryBytes = 0
                     while (true) {
                         val read = zip.read(buffer)
                         if (read <= 0) break
-                        totalRead += read
-                        if (totalRead > MAX_ENTRY_BYTES) break
+                        entryBytes += read
+                        if (entryBytes > MAX_ENTRY_BYTES) break
+                        totalArchiveBytes += read
+                        if (totalArchiveBytes > MAX_TOTAL_ARCHIVE_BYTES) {
+                            throw BookParseException("EPUB archive exceeds the maximum supported decompressed size.")
+                        }
                         out.write(buffer, 0, read)
                     }
-                    if (totalRead <= MAX_ENTRY_BYTES) {
+                    if (entryBytes <= MAX_ENTRY_BYTES) {
                         result[normalizedName] = out.toByteArray()
                     }
                 }
@@ -304,6 +314,8 @@ class EpubBookParser : BookParser {
     companion object {
         private const val MIN_CHAPTER_CHARS = 30
         private const val MAX_ENTRY_BYTES = 15 * 1024 * 1024
+        private const val MAX_TOTAL_ARCHIVE_BYTES = 80L * 1024L * 1024L
+        private const val MAX_ARCHIVE_ENTRIES = 2_000
         private val BLOCK_TAGS = setOf("p", "li", "blockquote", "h1", "h2", "h3", "h4")
     }
 }
