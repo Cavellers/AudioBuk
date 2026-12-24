@@ -21,8 +21,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Headphones
@@ -49,6 +51,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
@@ -92,6 +95,7 @@ fun PlayerScreen(
 
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
+    var showBookmarksSheet by remember { mutableStateOf(false) }
     var showChaptersSheet by remember { mutableStateOf(false) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableFloatStateOf(0f) }
@@ -100,6 +104,12 @@ fun PlayerScreen(
         val err = uiState.errorMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(err)
         viewModel.clearPlaybackError()
+    }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val msg = uiState.statusMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearStatusMessage()
     }
 
     Scaffold(
@@ -362,13 +372,23 @@ fun PlayerScreen(
                             )
                             Text(sleepLabel)
                         }
-                        TextButton(onClick = {}) {
+                        TextButton(onClick = { showBookmarksSheet = true }) {
                             Icon(
-                                imageVector = Icons.Filled.BookmarkAdd,
+                                imageVector = if (uiState.bookmarks.isNotEmpty()) {
+                                    Icons.Filled.Bookmark
+                                } else {
+                                    Icons.Filled.BookmarkAdd
+                                },
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
-                            Text(" Bookmark")
+                            Text(
+                                text = if (uiState.bookmarks.isNotEmpty()) {
+                                    " Bookmarks (${uiState.bookmarks.size})"
+                                } else {
+                                    " Bookmark"
+                                },
+                            )
                         }
                     }
                 }
@@ -493,6 +513,120 @@ fun PlayerScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+
+    if (showBookmarksSheet) {
+        var noteText by remember { mutableStateOf("") }
+        val chapterById = remember(uiState.chapters) { uiState.chapters.associateBy { it.id } }
+
+        ModalBottomSheet(onDismissRequest = { showBookmarksSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+            ) {
+                Text(
+                    text = "Bookmarks",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "${uiState.currentChapter?.title ?: "Current chapter"} • ${formatPlaybackTime(uiState.positionMs)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = noteText,
+                            onValueChange = { noteText = it },
+                            label = { Text("Optional note") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                viewModel.addBookmark(noteText)
+                                noteText = ""
+                            },
+                            enabled = uiState.currentChapter != null,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BookmarkAdd,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Save Bookmark")
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                if (uiState.bookmarks.isEmpty()) {
+                    Text(
+                        text = "No bookmarks saved for this book yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 20.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp),
+                    ) {
+                        items(items = uiState.bookmarks, key = { it.id }) { bookmark ->
+                            val chapterTitle = chapterById[bookmark.chapterId]?.title
+                                ?: "Chapter ${bookmark.chapterIndex + 1}"
+                            ListItem(
+                                modifier = Modifier.clickable {
+                                    viewModel.jumpToBookmark(bookmark)
+                                    showBookmarksSheet = false
+                                },
+                                headlineContent = {
+                                    Text(
+                                        text = bookmark.note.ifBlank { chapterTitle },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = if (bookmark.note.isNotBlank()) {
+                                            "$chapterTitle • ${formatPlaybackTime(bookmark.positionMs)}"
+                                        } else {
+                                            formatPlaybackTime(bookmark.positionMs)
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                trailingContent = {
+                                    IconButton(onClick = { viewModel.deleteBookmark(bookmark.id) }) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = "Delete bookmark",
+                                        )
+                                    }
+                                },
+                            )
+                            HorizontalDivider()
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }

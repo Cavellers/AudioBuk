@@ -3,6 +3,7 @@ package com.audiobuk.app.ui.player
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.audiobuk.app.data.local.entity.BookEntity
+import com.audiobuk.app.data.local.entity.BookmarkEntity
 import com.audiobuk.app.data.local.entity.ChapterEntity
 import com.audiobuk.app.data.model.ChapterCacheStatus
 import com.audiobuk.app.data.repository.LibraryRepository
@@ -22,6 +23,7 @@ import kotlinx.coroutines.launch
 data class PlayerUiState(
     val book: BookEntity? = null,
     val chapters: List<ChapterEntity> = emptyList(),
+    val bookmarks: List<BookmarkEntity> = emptyList(),
     val selectedChapterIndex: Int = 0,
     val isCurrentChapterActive: Boolean = false,
     val isPlaying: Boolean = false,
@@ -31,6 +33,7 @@ data class PlayerUiState(
     val playbackSpeed: Float = 1.0f,
     val sleepTimerState: SleepTimerState = SleepTimerState.Off,
     val errorMessage: String? = null,
+    val statusMessage: String? = null,
     val showVoiceRequiredDialog: Boolean = false,
     val isLoading: Boolean = true,
 ) {
@@ -47,6 +50,7 @@ data class PlayerUiState(
 class PlayerViewModel(
     private val bookId: Long,
     private val initialChapterIndex: Int?,
+    private val initialPositionMs: Long?,
     private val libraryRepository: LibraryRepository,
     private val playbackController: AudiobookPlaybackController,
     private val chapterCacheScheduler: ChapterCacheScheduler,
@@ -55,22 +59,38 @@ class PlayerViewModel(
 ) : ViewModel() {
     private val selectedChapterOverride = MutableStateFlow(initialChapterIndex)
     private val showVoiceRequiredDialog = MutableStateFlow(false)
+    private val statusMessage = MutableStateFlow<String?>(null)
     private var autoPlayWhenCachedChapterId: Long? = null
+    private var pendingSeekPositionMs: Long? = null
+
+    private data class ControlState(
+        val chapterOverride: Int?,
+        val showVoiceDialog: Boolean,
+        val sleepTimerState: SleepTimerState,
+        val statusMessage: String?,
+    )
 
     val uiState: StateFlow<PlayerUiState> =
         combine(
             libraryRepository.observeBook(bookId),
             libraryRepository.observeChapters(bookId),
+            libraryRepository.observeBookmarks(bookId),
             playbackController.playbackState,
-            combine(selectedChapterOverride, showVoiceRequiredDialog, sleepTimerManager.state, ::Triple),
-        ) { book, chapters, playback, controls ->
+            combine(
+                selectedChapterOverride,
+                showVoiceRequiredDialog,
+                sleepTimerManager.state,
+                statusMessage,
+            ) { overrideIdx, voiceDialog, timer, message ->
+                ControlState(overrideIdx, voiceDialog, timer, message)
+            },
+        ) { book, chapters, bookmarks, playback, controls ->
             buildUiState(
                 book = book,
                 chapters = chapters,
+                bookmarks = bookmarks,
                 playback = playback,
-                chapterOverride = controls.first,
-                showVoiceDialog = controls.second,
-                sleepTimerState = controls.third,
+                controls = controls,
             )
         }.stateIn(
             scope = viewModelScope,
@@ -85,7 +105,7 @@ class PlayerViewModel(
                 playbackController.openBookChapter(
                     bookId = bookId,
                     chapterIndex = targetIdx,
-                    startPositionMs = 0L,
+                    startPositionMs = initialPositionMs ?: 0L,
                     autoPlay = true,
                 )
             } else {
@@ -106,11 +126,13 @@ class PlayerViewModel(
                 val matched = chapters.firstOrNull { it.id == waitingId } ?: return@collect
                 if (matched.cacheStatus == ChapterCacheStatus.CACHED) {
                     autoPlayWhenCachedChapterId = null
+                    val targetPos = pendingSeekPositionMs ?: 0L
+                    pendingSeekPositionMs = null
                     selectedChapterOverride.value = matched.chapterIndex
                     playbackController.openBookChapter(
                         bookId = bookId,
                         chapterIndex = matched.chapterIndex,
-                        startPositionMs = 0L,
+                        startPositionMs = targetPos,
                         autoPlay = true,
                     )
                 }
@@ -239,6 +261,53 @@ class PlayerViewModel(
         sleepTimerManager.cancel()
     }
 
+    fun addBookmark(note: String) {
+        val state = uiState.value
+        val chapter = state.currentChapter ?: return
+        viewModelScope.launch {
+            libraryRepository.addBookmark(
+                BookmarkEntity(
+                    bookId = bookId,
+                    chapterId = chapter.id,
+                    chapterIndex = chapter.chapterIndex,
+                    positionMs = state.positionMs.coerceAtLeast(0L),
+                    note = note.trim(),
+                )
+            )
+            statusMessage.value = "Bookmark saved"
+        }
+    }
+
+    fun jumpToBookmark(bookmark: BookmarkEntity) {
+        selectedChapterOverride.value = bookmark.chapterIndex
+        viewModelScope.launch {
+            val loaded = playbackController.openBookChapter(
+                bookId = bookId,
+                chapterIndex = bookmark.chapterIndex,
+                startPositionMs = bookmark.positionMs,
+                autoPlay = true,
+            )
+            if (!loaded) {
+                val chapter = uiState.value.chapters.getOrNull(bookmark.chapterIndex)
+                if (chapter != null && voiceModelManager.getActiveInstalledVoice() != null) {
+                    autoPlayWhenCachedChapterId = chapter.id
+                    pendingSeekPositionMs = bookmark.positionMs
+                    chapterCacheScheduler.enqueueChapter(bookId, chapter.id)
+                    statusMessage.value = "Caching chapter for bookmark..."
+                } else {
+                    statusMessage.value = "Cache this chapter first to play from bookmark"
+                }
+            }
+        }
+    }
+
+    fun deleteBookmark(bookmarkId: Long) {
+        viewModelScope.launch {
+            libraryRepository.deleteBookmark(bookmarkId)
+            statusMessage.value = "Bookmark removed"
+        }
+    }
+
     fun dismissVoiceRequiredDialog() {
         showVoiceRequiredDialog.value = false
     }
@@ -247,13 +316,16 @@ class PlayerViewModel(
         playbackController.clearError()
     }
 
+    fun clearStatusMessage() {
+        statusMessage.value = null
+    }
+
     private fun buildUiState(
         book: BookEntity?,
         chapters: List<ChapterEntity>,
+        bookmarks: List<BookmarkEntity>,
         playback: PlaybackState,
-        chapterOverride: Int?,
-        showVoiceDialog: Boolean,
-        sleepTimerState: SleepTimerState,
+        controls: ControlState,
     ): PlayerUiState {
         if (book == null) {
             return PlayerUiState(isLoading = false)
@@ -261,7 +333,7 @@ class PlayerViewModel(
 
         val isThisBookLoaded = playback.bookId == book.id && playback.isAudioReady
         val effectiveIndex = when {
-            chapterOverride != null && chapterOverride in chapters.indices -> chapterOverride
+            controls.chapterOverride != null && controls.chapterOverride in chapters.indices -> controls.chapterOverride
             isThisBookLoaded && playback.chapterIndex in chapters.indices -> playback.chapterIndex
             chapters.isNotEmpty() -> book.currentChapterIndex.coerceIn(0, chapters.lastIndex)
             else -> 0
@@ -284,6 +356,7 @@ class PlayerViewModel(
         return PlayerUiState(
             book = book,
             chapters = chapters,
+            bookmarks = bookmarks,
             selectedChapterIndex = effectiveIndex,
             isCurrentChapterActive = isCurrentChapterActive,
             isPlaying = isCurrentChapterActive && playback.isPlaying,
@@ -291,9 +364,10 @@ class PlayerViewModel(
             positionMs = positionMs,
             durationMs = durationMs,
             playbackSpeed = if (isThisBookLoaded) playback.playbackSpeed else book.playbackSpeed,
-            sleepTimerState = sleepTimerState,
+            sleepTimerState = controls.sleepTimerState,
             errorMessage = if (playback.bookId == book.id) playback.errorMessage else null,
-            showVoiceRequiredDialog = showVoiceDialog,
+            statusMessage = controls.statusMessage,
+            showVoiceRequiredDialog = controls.showVoiceDialog,
             isLoading = false,
         )
     }

@@ -58,8 +58,14 @@ fun AudioBukNavHost(
                 BookDetailScreen(
                     viewModel = viewModel,
                     onBack = { backStack.removeLastOrNull() },
-                    onOpenPlayer = { bookId, chapterIndex ->
-                        backStack.add(PlayerDestination(bookId = bookId, initialChapterIndex = chapterIndex))
+                    onOpenPlayer = { bookId, chapterIndex, positionMs ->
+                        backStack.add(
+                            PlayerDestination(
+                                bookId = bookId,
+                                initialChapterIndex = chapterIndex,
+                                initialPositionMs = positionMs,
+                            )
+                        )
                     },
                     onOpenSettings = { backStack.add(SettingsDestination) },
                 )
@@ -67,11 +73,12 @@ fun AudioBukNavHost(
 
             entry<PlayerDestination> { destination ->
                 val viewModel = viewModel<PlayerViewModel>(
-                    key = "player-${destination.bookId}-${destination.initialChapterIndex}",
+                    key = "player-${destination.bookId}-${destination.initialChapterIndex}-${destination.initialPositionMs}",
                 ) {
                     PlayerViewModel(
                         bookId = destination.bookId,
                         initialChapterIndex = destination.initialChapterIndex,
+                        initialPositionMs = destination.initialPositionMs,
                         libraryRepository = container.libraryRepository,
                         playbackController = container.playbackController,
                         chapterCacheScheduler = container.chapterCacheScheduler,

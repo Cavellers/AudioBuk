@@ -34,7 +34,7 @@ data class BookDetailUiState(
 
 class BookDetailViewModel(
     private val bookId: Long,
-    libraryRepository: LibraryRepository,
+    private val libraryRepository: LibraryRepository,
     private val bookImportManager: BookImportManager,
     private val voiceModelManager: VoiceModelManager,
     private val chapterCacheScheduler: ChapterCacheScheduler,
@@ -92,6 +92,12 @@ class BookDetailViewModel(
 
     fun dismissVoiceRequiredDialog() {
         showVoiceRequiredDialog.value = false
+    }
+
+    fun deleteBookmark(bookmarkId: Long) {
+        viewModelScope.launch {
+            libraryRepository.deleteBookmark(bookmarkId)
+        }
     }
 
     fun deleteBook(onDeleted: () -> Unit) {
