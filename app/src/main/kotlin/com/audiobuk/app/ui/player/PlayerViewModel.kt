@@ -10,6 +10,8 @@ import com.audiobuk.app.data.tts.ChapterCacheScheduler
 import com.audiobuk.app.data.tts.VoiceModelManager
 import com.audiobuk.app.playback.AudiobookPlaybackController
 import com.audiobuk.app.playback.PlaybackState
+import com.audiobuk.app.playback.SleepTimerManager
+import com.audiobuk.app.playback.SleepTimerState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +29,7 @@ data class PlayerUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
+    val sleepTimerState: SleepTimerState = SleepTimerState.Off,
     val errorMessage: String? = null,
     val showVoiceRequiredDialog: Boolean = false,
     val isLoading: Boolean = true,
@@ -48,6 +51,7 @@ class PlayerViewModel(
     private val playbackController: AudiobookPlaybackController,
     private val chapterCacheScheduler: ChapterCacheScheduler,
     private val voiceModelManager: VoiceModelManager,
+    private val sleepTimerManager: SleepTimerManager,
 ) : ViewModel() {
     private val selectedChapterOverride = MutableStateFlow(initialChapterIndex)
     private val showVoiceRequiredDialog = MutableStateFlow(false)
@@ -58,15 +62,15 @@ class PlayerViewModel(
             libraryRepository.observeBook(bookId),
             libraryRepository.observeChapters(bookId),
             playbackController.playbackState,
-            selectedChapterOverride,
-            showVoiceRequiredDialog,
-        ) { book, chapters, playback, chapterOverride, showVoiceDialog ->
+            combine(selectedChapterOverride, showVoiceRequiredDialog, sleepTimerManager.state, ::Triple),
+        ) { book, chapters, playback, controls ->
             buildUiState(
                 book = book,
                 chapters = chapters,
                 playback = playback,
-                chapterOverride = chapterOverride,
-                showVoiceDialog = showVoiceDialog,
+                chapterOverride = controls.first,
+                showVoiceDialog = controls.second,
+                sleepTimerState = controls.third,
             )
         }.stateIn(
             scope = viewModelScope,
@@ -219,6 +223,22 @@ class PlayerViewModel(
         }
     }
 
+    fun startSleepTimerMinutes(minutes: Int) {
+        sleepTimerManager.startCountdown(minutes * 60_000L)
+    }
+
+    fun setSleepAtEndOfChapter() {
+        sleepTimerManager.setEndOfChapter()
+    }
+
+    fun extendSleepTimer() {
+        sleepTimerManager.extendCountdown()
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerManager.cancel()
+    }
+
     fun dismissVoiceRequiredDialog() {
         showVoiceRequiredDialog.value = false
     }
@@ -233,6 +253,7 @@ class PlayerViewModel(
         playback: PlaybackState,
         chapterOverride: Int?,
         showVoiceDialog: Boolean,
+        sleepTimerState: SleepTimerState,
     ): PlayerUiState {
         if (book == null) {
             return PlayerUiState(isLoading = false)
@@ -270,6 +291,7 @@ class PlayerViewModel(
             positionMs = positionMs,
             durationMs = durationMs,
             playbackSpeed = if (isThisBookLoaded) playback.playbackSpeed else book.playbackSpeed,
+            sleepTimerState = sleepTimerState,
             errorMessage = if (playback.bookId == book.id) playback.errorMessage else null,
             showVoiceRequiredDialog = showVoiceDialog,
             isLoading = false,

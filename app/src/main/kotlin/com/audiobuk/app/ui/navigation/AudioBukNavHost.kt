@@ -76,6 +76,7 @@ fun AudioBukNavHost(
                         playbackController = container.playbackController,
                         chapterCacheScheduler = container.chapterCacheScheduler,
                         voiceModelManager = container.voiceModelManager,
+                        sleepTimerManager = container.sleepTimerManager,
                     )
                 }
                 PlayerScreen(

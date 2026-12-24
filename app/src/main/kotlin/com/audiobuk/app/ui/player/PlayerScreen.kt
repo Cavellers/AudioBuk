@@ -34,11 +34,13 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,6 +48,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
@@ -69,6 +72,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.audiobuk.app.data.local.entity.ChapterEntity
 import com.audiobuk.app.data.model.ChapterCacheStatus
 import com.audiobuk.app.playback.PlaybackSpeedConfig
+import com.audiobuk.app.playback.SleepTimerPresets
+import com.audiobuk.app.playback.SleepTimerState
 import com.audiobuk.app.ui.common.BookCoverImage
 import com.audiobuk.app.ui.common.formatPlaybackTime
 import java.util.Locale
@@ -86,6 +91,7 @@ fun PlayerScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showSpeedSheet by remember { mutableStateOf(false) }
+    var showSleepSheet by remember { mutableStateOf(false) }
     var showChaptersSheet by remember { mutableStateOf(false) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableFloatStateOf(0f) }
@@ -334,13 +340,27 @@ fun PlayerScreen(
                             )
                             Text(text = String.format(Locale.US, " %.2gx", uiState.playbackSpeed))
                         }
-                        TextButton(onClick = {}) {
+                        val sleepLabel = when (val timer = uiState.sleepTimerState) {
+                            SleepTimerState.Off -> " Sleep"
+                            is SleepTimerState.Countdown -> " ${formatPlaybackTime(timer.remainingMs)}"
+                            SleepTimerState.EndOfChapter -> " End ch."
+                        }
+                        TextButton(
+                            onClick = { showSleepSheet = true },
+                            colors = if (uiState.sleepTimerState.isActive) {
+                                ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                )
+                            } else {
+                                ButtonDefaults.textButtonColors()
+                            },
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.Bedtime,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
-                            Text(" Sleep")
+                            Text(sleepLabel)
                         }
                         TextButton(onClick = {}) {
                             Icon(
@@ -391,6 +411,85 @@ fun PlayerScreen(
                             onClick = { viewModel.setPlaybackSpeed(preset) },
                             label = { Text(String.format(Locale.US, "%.2gx", preset)) },
                         )
+                    }
+                }
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+
+    if (showSleepSheet) {
+        ModalBottomSheet(onDismissRequest = { showSleepSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = "Sleep Timer",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = when (val timer = uiState.sleepTimerState) {
+                        SleepTimerState.Off -> "Off"
+                        is SleepTimerState.Countdown -> "Pausing in ${formatPlaybackTime(timer.remainingMs)}"
+                        SleepTimerState.EndOfChapter -> "Pausing at end of current chapter"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (uiState.sleepTimerState.isActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SleepTimerPresets.durationsMinutes.forEach { minutes ->
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                viewModel.startSleepTimerMinutes(minutes)
+                                showSleepSheet = false
+                            },
+                            label = { Text("$minutes min") },
+                        )
+                    }
+                    FilterChip(
+                        selected = uiState.sleepTimerState is SleepTimerState.EndOfChapter,
+                        onClick = {
+                            viewModel.setSleepAtEndOfChapter()
+                            showSleepSheet = false
+                        },
+                        label = { Text("End of chapter") },
+                    )
+                }
+                if (uiState.sleepTimerState.isActive) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (uiState.sleepTimerState is SleepTimerState.Countdown) {
+                            FilledTonalButton(
+                                onClick = { viewModel.extendSleepTimer() },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("+5 min")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.cancelSleepTimer()
+                                showSleepSheet = false
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Turn Off")
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(24.dp))
