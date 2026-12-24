@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag (for example v1.0.0)"
+        description: "Semantic release tag (for example v1.0.1)"
         required: true
-        default: "v1.0.0"
+        default: "v1.0.1"
 
 permissions:
   contents: write
@@ -31,24 +31,61 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Determine release version
+      - name: Resolve and validate release version
         id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_VERSION"
           else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            TAG="$REF_NAME"
           fi
 
+          if [[ ! "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "Invalid release tag '$TAG'. Expected format vMAJOR.MINOR.PATCH (e.g. v1.0.1)." >&2
+            exit 1
+          fi
+
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+          VERSION_NAME="${MAJOR}.${MINOR}.${PATCH}"
+          VERSION_CODE=$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+
       - name: Run unit tests and assemble APK
+        env:
+          AUDIOBUK_VERSION_NAME: ${{ steps.version.outputs.name }}
+          AUDIOBUK_VERSION_CODE: ${{ steps.version.outputs.code }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          AUDIOBUK_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          AUDIOBUK_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          AUDIOBUK_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug
-
-      - name: Prepare release APK
-        run: |
           mkdir -p release-output
-          cp app/build/outputs/apk/debug/app-debug.apk "release-output/AudioBuk-${{ steps.version.outputs.tag }}.apk"
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$AUDIOBUK_KEYSTORE_PASSWORD" ] && [ -n "$AUDIOBUK_KEY_ALIAS" ] && [ -n "$AUDIOBUK_KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="$RUNNER_TEMP/audiobuk-release.jks"
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            export AUDIOBUK_KEYSTORE_PATH="$KEYSTORE_FILE"
+            ./gradlew testDebugUnitTest assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk "release-output/AudioBuk-${RELEASE_TAG}.apk"
+          else
+            ./gradlew testDebugUnitTest assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "release-output/AudioBuk-${RELEASE_TAG}.apk"
+          fi
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/audiobuk-release.jks"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
