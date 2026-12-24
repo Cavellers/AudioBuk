@@ -32,6 +32,8 @@ interface LibraryRepository {
         status: ChapterCacheStatus,
         error: String? = null,
     )
+    suspend fun resetPendingCacheStatuses(bookId: Long)
+    suspend fun clearAllChapterCache()
     suspend fun addBookmark(bookmark: BookmarkEntity): Long
     suspend fun deleteBookmark(bookmarkId: Long)
     suspend fun deleteBook(bookId: Long)
@@ -117,6 +119,14 @@ class RoomLibraryRepository(
             status = status,
             error = error,
         )
+    }
+
+    override suspend fun resetPendingCacheStatuses(bookId: Long) {
+        chapterDao.resetPendingStatusesForBook(bookId)
+    }
+
+    override suspend fun clearAllChapterCache() {
+        chapterDao.clearAllCacheStates()
     }
 
     override suspend fun addBookmark(bookmark: BookmarkEntity): Long =

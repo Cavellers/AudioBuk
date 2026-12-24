@@ -14,6 +14,7 @@ import com.audiobuk.app.ui.library.LibraryViewModel
 import com.audiobuk.app.ui.player.PlayerScreen
 import com.audiobuk.app.ui.player.PlayerViewModel
 import com.audiobuk.app.ui.settings.SettingsScreen
+import com.audiobuk.app.ui.settings.SettingsViewModel
 
 @Composable
 fun AudioBukNavHost(
@@ -47,12 +48,15 @@ fun AudioBukNavHost(
                         bookId = destination.bookId,
                         libraryRepository = container.libraryRepository,
                         bookImportManager = container.bookImportManager,
+                        voiceModelManager = container.voiceModelManager,
+                        chapterCacheScheduler = container.chapterCacheScheduler,
                     )
                 }
                 BookDetailScreen(
                     viewModel = viewModel,
                     onBack = { backStack.removeLastOrNull() },
                     onOpenPlayer = { bookId -> backStack.add(PlayerDestination(bookId)) },
+                    onOpenSettings = { backStack.add(SettingsDestination) },
                 )
             }
 
@@ -70,7 +74,15 @@ fun AudioBukNavHost(
             }
 
             entry<SettingsDestination> {
+                val viewModel = viewModel<SettingsViewModel> {
+                    SettingsViewModel(
+                        voiceModelManager = container.voiceModelManager,
+                        chapterSynthesizer = container.chapterSynthesizer,
+                        chapterCacheScheduler = container.chapterCacheScheduler,
+                    )
+                }
                 SettingsScreen(
+                    viewModel = viewModel,
                     onBack = { backStack.removeLastOrNull() },
                 )
             }
