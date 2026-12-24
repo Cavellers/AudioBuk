@@ -50,19 +50,19 @@ class BookDetailViewModel(
             libraryRepository.observeBook(bookId),
             libraryRepository.observeChapters(bookId),
             libraryRepository.observeBookmarks(bookId),
-            combine(voiceModelManager.selectedModelId, voiceModelManager.installedModelIds, ::Pair),
+            combine(voiceModelManager.selectedVoiceId, voiceModelManager.installedPackIds, ::Pair),
             showVoiceRequiredDialog,
         ) { book, chapters, bookmarks, voiceState, showVoiceDialog ->
-            val (selectedId, installedIds) = voiceState
-            val activeVoice = VoiceModelCatalog.models.firstOrNull { it.id == selectedId && it.id in installedIds }
-                ?: VoiceModelCatalog.models.firstOrNull { it.id in installedIds }
+            val (selectedId, installedPackIds) = voiceState
+            val installedVoices = VoiceModelCatalog.allVoices.filter { it.packId in installedPackIds }
+            val activeVoice = installedVoices.firstOrNull { it.id == selectedId } ?: installedVoices.firstOrNull()
             BookDetailUiState(
                 book = book,
                 chapters = chapters,
                 bookmarks = bookmarks,
                 activeVoiceId = activeVoice?.id,
                 activeVoiceName = activeVoice?.displayName.orEmpty(),
-                hasInstalledVoice = installedIds.isNotEmpty(),
+                hasInstalledVoice = installedVoices.isNotEmpty(),
                 isLoading = false,
                 showVoiceRequiredDialog = showVoiceDialog,
             )

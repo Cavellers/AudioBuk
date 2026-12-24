@@ -2,6 +2,7 @@ package com.audiobuk.app.data.tts
 
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,11 @@ data class SynthesizedChapter(
     val audioDirectoryPath: String,
     val voiceModelId: String,
     val durationMs: Long,
+)
+
+data class SynthesizedPreview(
+    val samples: FloatArray,
+    val sampleRate: Int,
 )
 
 interface ChapterSynthesizer {
@@ -36,6 +42,11 @@ interface ChapterSynthesizer {
         onProgress: suspend (completedChunks: Int, totalChunks: Int) -> Unit = { _, _ -> },
     ): SynthesizedChapter
 
+    suspend fun synthesizePreview(
+        text: String,
+        voiceId: String? = null,
+    ): SynthesizedPreview
+
     suspend fun releaseEngine()
 }
 
@@ -45,7 +56,7 @@ class SherpaOnnxSynthesizer(
 ) : ChapterSynthesizer {
     private val synthesisMutex = Mutex()
 
-    private var loadedModelId: String? = null
+    private var loadedPackId: String? = null
     private var offlineTts: OfflineTts? = null
 
     override suspend fun synthesizeChunk(
@@ -56,22 +67,26 @@ class SherpaOnnxSynthesizer(
         voiceId: String?,
     ): CachedAudioChunk = withContext(Dispatchers.Default) {
         val voice = resolveVoice(voiceId)
-        val existing = chunkStore.getCachedChunk(bookId, voice.spec.id, chapterId, chunkIndex)
+        val existing = chunkStore.getCachedChunk(bookId, voice.profile.id, chapterId, chunkIndex)
         if (existing != null) return@withContext existing
 
         synthesisMutex.withLock {
             ensureActive()
-            val cachedAgain = chunkStore.getCachedChunk(bookId, voice.spec.id, chapterId, chunkIndex)
+            val cachedAgain = chunkStore.getCachedChunk(bookId, voice.profile.id, chapterId, chunkIndex)
             if (cachedAgain != null) return@withLock cachedAgain
 
             val tts = getOrLoadEngineLocked(voice)
             val sampleRate = tts.sampleRate().takeIf { it > 0 } ?: FALLBACK_SAMPLE_RATE
-            val chapterDir = chunkStore.chapterDir(bookId, voice.spec.id, chapterId).apply { mkdirs() }
+            val chapterDir = chunkStore.chapterDir(bookId, voice.profile.id, chapterId).apply { mkdirs() }
             val (tempFile, targetFile, sink) = createChunkSink(chapterDir, chunkIndex, sampleRate)
 
             try {
                 ensureActive()
-                val generated = tts.generate(text = chunk.text, sid = 0, speed = 1.0f)
+                val generated = tts.generate(
+                    text = chunk.text,
+                    sid = voice.profile.speakerId,
+                    speed = 1.0f,
+                )
                 if (generated.samples.isNotEmpty()) {
                     sink.writeSamples(generated.samples)
                 }
@@ -88,7 +103,7 @@ class SherpaOnnxSynthesizer(
 
                 chunkStore.recordChunk(
                     bookId = bookId,
-                    voiceId = voice.spec.id,
+                    voiceId = voice.profile.id,
                     chapterId = chapterId,
                     chunkIndex = chunkIndex,
                     audioFile = targetFile,
@@ -134,17 +149,37 @@ class SherpaOnnxSynthesizer(
                 chapterId = chapterId,
                 chunkIndex = index,
                 chunk = chunk,
-                voiceId = voice.spec.id,
+                voiceId = voice.profile.id,
             )
             totalDurationMs += cached.durationMs
             onProgress(index + 1, chunks.size)
         }
 
         SynthesizedChapter(
-            audioDirectoryPath = chunkStore.chapterDir(bookId, voice.spec.id, chapterId).absolutePath,
-            voiceModelId = voice.spec.id,
+            audioDirectoryPath = chunkStore.chapterDir(bookId, voice.profile.id, chapterId).absolutePath,
+            voiceModelId = voice.profile.id,
             durationMs = totalDurationMs,
         )
+    }
+
+    override suspend fun synthesizePreview(
+        text: String,
+        voiceId: String?,
+    ): SynthesizedPreview = withContext(Dispatchers.Default) {
+        val voice = resolveVoice(voiceId)
+        synthesisMutex.withLock {
+            ensureActive()
+            val tts = getOrLoadEngineLocked(voice)
+            val generated = tts.generate(
+                text = text,
+                sid = voice.profile.speakerId,
+                speed = 1.0f,
+            )
+            SynthesizedPreview(
+                samples = generated.samples,
+                sampleRate = generated.sampleRate.takeIf { it > 0 } ?: FALLBACK_SAMPLE_RATE,
+            )
+        }
     }
 
     override suspend fun releaseEngine() {
@@ -164,37 +199,58 @@ class SherpaOnnxSynthesizer(
 
     private fun getOrLoadEngineLocked(voice: InstalledVoiceFiles): OfflineTts {
         val existing = offlineTts
-        if (existing != null && loadedModelId == voice.spec.id) {
+        if (existing != null && loadedPackId == voice.pack.id) {
             return existing
         }
 
         releaseEngineLocked()
 
         val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
-        val config = OfflineTtsConfig(
-            model = OfflineTtsModelConfig(
-                vits = OfflineTtsVitsModelConfig(
+        val modelConfig = when (voice.pack.engineType) {
+            VoiceEngineType.KOKORO -> OfflineTtsModelConfig(
+                kokoro = OfflineTtsKokoroModelConfig(
                     model = voice.modelPath,
+                    voices = voice.voicesPath,
                     tokens = voice.tokensPath,
                     dataDir = voice.dataDirPath,
+                    lengthScale = 1.0f,
                 ),
                 numThreads = threads,
                 debug = false,
                 provider = "cpu",
-            ),
-            maxNumSentences = 1,
+            )
+
+            VoiceEngineType.PIPER_VITS -> OfflineTtsModelConfig(
+                vits = OfflineTtsVitsModelConfig(
+                    model = voice.modelPath,
+                    tokens = voice.tokensPath,
+                    dataDir = voice.dataDirPath,
+                    noiseScale = 0.72f,
+                    noiseScaleW = 0.85f,
+                    lengthScale = 1.0f,
+                ),
+                numThreads = threads,
+                debug = false,
+                provider = "cpu",
+            )
+        }
+
+        val config = OfflineTtsConfig(
+            model = modelConfig,
+            maxNumSentences = 2,
+            silenceScale = 0.25f,
         )
 
         val created = OfflineTts(assetManager = null, config = config)
         offlineTts = created
-        loadedModelId = voice.spec.id
+        loadedPackId = voice.pack.id
         return created
     }
 
     private fun releaseEngineLocked() {
         offlineTts?.release()
         offlineTts = null
-        loadedModelId = null
+        loadedPackId = null
     }
 
     private fun createChunkSink(
@@ -226,7 +282,7 @@ class SherpaOnnxSynthesizer(
     }
 
     companion object {
-        private const val FALLBACK_SAMPLE_RATE = 22_050
+        private const val FALLBACK_SAMPLE_RATE = 24_000
         private const val MIN_WRITTEN_DURATION_MS = 100L
     }
 }

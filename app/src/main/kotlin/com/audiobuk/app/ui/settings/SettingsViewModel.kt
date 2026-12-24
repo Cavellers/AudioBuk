@@ -7,7 +7,7 @@ import com.audiobuk.app.data.tts.ChapterSynthesizer
 import com.audiobuk.app.data.tts.VoiceDownloadState
 import com.audiobuk.app.data.tts.VoiceModelCatalog
 import com.audiobuk.app.data.tts.VoiceModelManager
-import com.audiobuk.app.data.tts.VoiceModelSpec
+import com.audiobuk.app.data.tts.VoicePackSpec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -16,9 +16,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class SettingsUiState(
-    val models: List<VoiceModelSpec> = VoiceModelCatalog.models,
-    val selectedModelId: String = VoiceModelCatalog.defaultModel.id,
-    val installedModelIds: Set<String> = emptySet(),
+    val packs: List<VoicePackSpec> = VoiceModelCatalog.packs,
+    val selectedVoiceId: String = VoiceModelCatalog.defaultVoice.id,
+    val installedPackIds: Set<String> = emptySet(),
     val downloadState: VoiceDownloadState = VoiceDownloadState.Idle,
     val cacheSizeBytes: Long = 0L,
     val statusMessage: String? = null,
@@ -34,16 +34,16 @@ class SettingsViewModel(
 
     val uiState: StateFlow<SettingsUiState> =
         combine(
-            voiceModelManager.selectedModelId,
-            voiceModelManager.installedModelIds,
+            voiceModelManager.selectedVoiceId,
+            voiceModelManager.installedPackIds,
             voiceModelManager.downloadState,
             cacheSizeBytes,
             statusMessage,
-        ) { selectedId, installedIds, downloadState, cacheBytes, message ->
+        ) { selectedVoiceId, installedPackIds, downloadState, cacheBytes, message ->
             SettingsUiState(
-                models = VoiceModelCatalog.models,
-                selectedModelId = selectedId,
-                installedModelIds = installedIds,
+                packs = VoiceModelCatalog.packs,
+                selectedVoiceId = selectedVoiceId,
+                installedPackIds = installedPackIds,
                 downloadState = downloadState,
                 cacheSizeBytes = cacheBytes,
                 statusMessage = message,
@@ -58,32 +58,31 @@ class SettingsViewModel(
         refreshCacheSize()
     }
 
-    fun selectModel(modelId: String) {
-        if (modelId in voiceModelManager.installedModelIds.value) {
-            voiceModelManager.selectModel(modelId)
-            viewModelScope.launch {
-                chapterSynthesizer.releaseEngine()
-            }
+    fun selectVoice(voiceId: String) {
+        if (voiceModelManager.resolveInstalledVoice(voiceId) != null) {
+            voiceModelManager.selectVoice(voiceId)
+            val voiceName = VoiceModelCatalog.findVoiceById(voiceId)?.displayName ?: "voice"
+            statusMessage.value = "Active narrator set to $voiceName"
         }
     }
 
-    fun downloadModel(modelId: String) {
+    fun downloadPack(packId: String) {
         viewModelScope.launch {
-            val result = voiceModelManager.downloadModel(modelId)
-            result.onSuccess {
+            val result = voiceModelManager.downloadPack(packId)
+            result.onSuccess { pack ->
                 chapterSynthesizer.releaseEngine()
-                statusMessage.value = "${it.spec.displayName} voice installed and active"
+                statusMessage.value = "${pack.displayName} installed"
             }.onFailure { error ->
-                statusMessage.value = error.message ?: "Failed to download voice model"
+                statusMessage.value = error.message ?: "Failed to download voice pack"
             }
         }
     }
 
-    fun deleteModel(modelId: String) {
+    fun deletePack(packId: String) {
         viewModelScope.launch {
             chapterSynthesizer.releaseEngine()
-            voiceModelManager.deleteModel(modelId)
-            statusMessage.value = "Voice model deleted"
+            voiceModelManager.deletePack(packId)
+            statusMessage.value = "Voice pack deleted"
         }
     }
 

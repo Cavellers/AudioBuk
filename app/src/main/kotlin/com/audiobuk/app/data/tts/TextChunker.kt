@@ -1,17 +1,22 @@
 package com.audiobuk.app.data.tts
 
+import com.audiobuk.app.data.parser.BookTextCleaner
+
 data class NarrationChunk(
     val text: String,
     val pauseAfterMs: Long,
 )
 
 object TextChunker {
-    private const val DEFAULT_MAX_CHARS = 420
-    private const val SENTENCE_PAUSE_MS = 160L
-    private const val PARAGRAPH_PAUSE_MS = 380L
+    private const val DEFAULT_MAX_CHARS = 520
+    private const val CONTINUATION_PAUSE_MS = 90L
+    private const val PARAGRAPH_PAUSE_MS = 300L
     private const val TITLE_PAUSE_MS = 550L
+    private const val SCENE_BREAK_PAUSE_MS = 850L
+    private const val SHORT_PARAGRAPH_MERGE_THRESHOLD = 180
 
     private val sentenceSplitRegex = Regex("""(?<=[.!?]["”’)\]]?)\s+""")
+    private val speakableContentRegex = Regex("""[\p{L}\p{N}]""")
 
     fun chunkChapter(
         chapterTitle: String,
@@ -22,29 +27,89 @@ object TextChunker {
         val cleanTitle = chapterTitle.trim()
         val cleanBody = textContent.trim()
 
-        if (cleanTitle.isNotEmpty() && !cleanBody.startsWith(cleanTitle, ignoreCase = true)) {
+        if (cleanTitle.isNotEmpty() &&
+            speakableContentRegex.containsMatchIn(cleanTitle) &&
+            !cleanBody.startsWith(cleanTitle, ignoreCase = true)
+        ) {
             result.add(NarrationChunk(text = cleanTitle, pauseAfterMs = TITLE_PAUSE_MS))
         }
 
-        val paragraphs = cleanBody
+        val rawBlocks = cleanBody
             .replace("\r\n", "\n")
             .split(Regex("""\n{2,}"""))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
-        for (paragraph in paragraphs) {
-            val paragraphChunks = splitParagraph(paragraph, maxChars)
-            paragraphChunks.forEachIndexed { index, chunkText ->
-                val pause = if (index == paragraphChunks.lastIndex) {
+        val groupedBlocks = mergeShortConsecutiveParagraphs(rawBlocks, maxChars)
+
+        for (block in groupedBlocks) {
+            if (block == BookTextCleaner.SCENE_BREAK_MARKER) {
+                if (result.isNotEmpty()) {
+                    val prev = result.removeAt(result.lastIndex)
+                    result.add(prev.copy(pauseAfterMs = maxOf(prev.pauseAfterMs, SCENE_BREAK_PAUSE_MS)))
+                }
+                continue
+            }
+
+            if (!speakableContentRegex.containsMatchIn(block)) continue
+
+            val parts = splitParagraph(block, maxChars).filter { speakableContentRegex.containsMatchIn(it) }
+            parts.forEachIndexed { index, chunkText ->
+                val pause = if (index == parts.lastIndex) {
                     PARAGRAPH_PAUSE_MS
                 } else {
-                    SENTENCE_PAUSE_MS
+                    CONTINUATION_PAUSE_MS
                 }
                 result.add(NarrationChunk(text = chunkText, pauseAfterMs = pause))
             }
         }
 
         return result
+    }
+
+    private fun mergeShortConsecutiveParagraphs(blocks: List<String>, maxChars: Int): List<String> {
+        val merged = mutableListOf<String>()
+        val buffer = StringBuilder()
+
+        fun flush() {
+            if (buffer.isNotEmpty()) {
+                merged.add(buffer.toString())
+                buffer.clear()
+            }
+        }
+
+        for (block in blocks) {
+            if (block == BookTextCleaner.SCENE_BREAK_MARKER) {
+                flush()
+                merged.add(block)
+                continue
+            }
+
+            val normalized = block.replace(Regex("""\s+"""), " ").trim()
+            if (normalized.isEmpty()) continue
+
+            if (buffer.isEmpty()) {
+                if (normalized.length <= SHORT_PARAGRAPH_MERGE_THRESHOLD) {
+                    buffer.append(normalized)
+                } else {
+                    merged.add(normalized)
+                }
+            } else if (normalized.length <= SHORT_PARAGRAPH_MERGE_THRESHOLD &&
+                buffer.length + 1 + normalized.length <= maxChars
+            ) {
+                buffer.append(' ').append(normalized)
+            } else {
+                flush()
+                if (normalized.length <= SHORT_PARAGRAPH_MERGE_THRESHOLD) {
+                    buffer.append(normalized)
+                } else {
+                    merged.add(normalized)
+                }
+            }
+        }
+
+        flush()
+        return merged
     }
 
     private fun splitParagraph(paragraph: String, maxChars: Int): List<String> {

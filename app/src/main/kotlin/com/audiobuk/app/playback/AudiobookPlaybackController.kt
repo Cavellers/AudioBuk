@@ -71,8 +71,8 @@ class AudiobookPlaybackController(
 
     init {
         scope.launch {
-            voiceModelManager.selectedModelId.collect { newVoiceId ->
-                val currentVoiceId = activeVoice?.spec?.id ?: return@collect
+            voiceModelManager.selectedVoiceId.collect { newVoiceId ->
+                val currentVoiceId = activeVoice?.profile?.id ?: return@collect
                 val book = activeBook ?: return@collect
                 val chapter = activeChapter ?: return@collect
                 if (newVoiceId != currentVoiceId && voiceModelManager.resolveInstalledVoice(newVoiceId) != null) {
@@ -140,7 +140,7 @@ class AudiobookPlaybackController(
 
         val sameActiveChapter = activeBook?.id == bookId &&
             activeChapter?.id == targetChapter.id &&
-            activeVoice?.spec?.id == voice.spec.id &&
+            activeVoice?.profile?.id == voice.profile.id &&
             (_playbackState.value.isAudioReady || _playbackState.value.isSynthesizingChunk)
 
         if (sameActiveChapter && startPositionMs == null) {
@@ -163,7 +163,7 @@ class AudiobookPlaybackController(
             return false
         }
 
-        val cachedMap = chunkStore.loadCachedChunks(book.id, voice.spec.id, targetChapter.id)
+        val cachedMap = chunkStore.loadCachedChunks(book.id, voice.profile.id, targetChapter.id)
         val timeline = ChapterTimeline(
             chunks = chunks,
             actualDurationsMs = cachedMap.mapValues { it.value.durationMs },
@@ -186,12 +186,12 @@ class AudiobookPlaybackController(
 
     fun switchVoice(voiceModelId: String) {
         if (voiceModelManager.resolveInstalledVoice(voiceModelId) == null) return
-        val wasSelected = voiceModelManager.selectedModelId.value == voiceModelId
-        voiceModelManager.selectModel(voiceModelId)
+        val wasSelected = voiceModelManager.selectedVoiceId.value == voiceModelId
+        voiceModelManager.selectVoice(voiceModelId)
         if (wasSelected) {
             val book = activeBook ?: return
             val chapter = activeChapter ?: return
-            if (activeVoice?.spec?.id != voiceModelId) {
+            if (activeVoice?.profile?.id != voiceModelId) {
                 switchActiveSessionVoice(book, chapter, voiceModelId)
             }
         }
@@ -351,7 +351,7 @@ class AudiobookPlaybackController(
             }
             if (chunks.isEmpty()) return@launch
 
-            val cachedMap = chunkStore.loadCachedChunks(freshBook.id, newVoice.spec.id, chapter.id)
+            val cachedMap = chunkStore.loadCachedChunks(freshBook.id, newVoice.profile.id, chapter.id)
             val timeline = ChapterTimeline(
                 chunks = chunks,
                 actualDurationsMs = cachedMap.mapValues { it.value.durationMs },
@@ -397,7 +397,7 @@ class AudiobookPlaybackController(
 
         val normalizedSpeed = PlaybackSpeedConfig.normalize(book.playbackSpeed)
         val initialPositionMs = timeline.toChapterPositionMs(startChunkIndex, startOffsetInChunkMs)
-        val initialCachedCount = chunkStore.loadCachedChunks(book.id, voice.spec.id, chapter.id).size
+        val initialCachedCount = chunkStore.loadCachedChunks(book.id, voice.profile.id, chapter.id).size
 
         mediaController?.pause()
         mediaController?.clearMediaItems()
@@ -411,8 +411,8 @@ class AudiobookPlaybackController(
             chapterIndex = chapter.chapterIndex,
             totalChapters = totalChapters,
             chapterTitle = chapter.title,
-            activeVoiceId = voice.spec.id,
-            activeVoiceName = voice.spec.displayName,
+            activeVoiceId = voice.profile.id,
+            activeVoiceName = voice.profile.displayName,
             isPlaying = false,
             isBuffering = true,
             isSynthesizingChunk = true,
@@ -438,7 +438,7 @@ class AudiobookPlaybackController(
                     chapterId = chapter.id,
                     chunkIndex = startChunkIndex,
                     chunk = chunks[startChunkIndex],
-                    voiceId = voice.spec.id,
+                    voiceId = voice.profile.id,
                 )
                 if (sessionId != activeSessionId) return@launch
 
@@ -455,7 +455,7 @@ class AudiobookPlaybackController(
                     controller.play()
                 }
 
-                val cachedCountNow = chunkStore.loadCachedChunks(book.id, voice.spec.id, chapter.id).size
+                val cachedCountNow = chunkStore.loadCachedChunks(book.id, voice.profile.id, chapter.id).size
                 _playbackState.update {
                     it.copy(
                         isAudioReady = true,
@@ -481,7 +481,7 @@ class AudiobookPlaybackController(
                         chapterId = chapter.id,
                         chunkIndex = nextIndex,
                         chunk = chunks[nextIndex],
-                        voiceId = voice.spec.id,
+                        voiceId = voice.profile.id,
                     )
                     if (!isActive || sessionId != activeSessionId) return@launch
 
@@ -497,7 +497,7 @@ class AudiobookPlaybackController(
                         controller.play()
                     }
 
-                    val updatedCached = chunkStore.loadCachedChunks(book.id, voice.spec.id, chapter.id).size
+                    val updatedCached = chunkStore.loadCachedChunks(book.id, voice.profile.id, chapter.id).size
                     _playbackState.update {
                         it.copy(
                             cachedChunkCount = updatedCached,
@@ -507,13 +507,13 @@ class AudiobookPlaybackController(
                 }
 
                 if (sessionId == activeSessionId &&
-                    chunkStore.isChapterFullyCached(book.id, voice.spec.id, chapter.id, chunks.size)
+                    chunkStore.isChapterFullyCached(book.id, voice.profile.id, chapter.id, chunks.size)
                 ) {
                     libraryRepository.updateChapterCacheState(
                         chapterId = chapter.id,
                         status = ChapterCacheStatus.CACHED,
-                        audioFilePath = chunkStore.chapterDir(book.id, voice.spec.id, chapter.id).absolutePath,
-                        cachedVoiceId = voice.spec.id,
+                        audioFilePath = chunkStore.chapterDir(book.id, voice.profile.id, chapter.id).absolutePath,
+                        cachedVoiceId = voice.profile.id,
                         durationMs = timeline.totalDurationMs(),
                         error = null,
                     )

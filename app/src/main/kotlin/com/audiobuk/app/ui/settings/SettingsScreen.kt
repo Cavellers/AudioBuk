@@ -2,6 +2,8 @@ package com.audiobuk.app.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +26,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -47,7 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.audiobuk.app.data.tts.VoiceDownloadState
-import com.audiobuk.app.data.tts.VoiceModelSpec
+import com.audiobuk.app.data.tts.VoicePackSpec
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -101,22 +104,22 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Download a free Piper voice model once to synthesize audiobook chapters completely offline.",
+                    text = "Kokoro provides 11 expressive US & UK storytelling voices in one download. Piper voices are lighter and faster on older CPUs.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
-            items(items = uiState.models, key = { it.id }) { model ->
-                VoiceModelCard(
-                    model = model,
-                    isInstalled = model.id in uiState.installedModelIds,
-                    isSelected = model.id == uiState.selectedModelId && model.id in uiState.installedModelIds,
+            items(items = uiState.packs, key = { it.id }) { pack ->
+                VoicePackCard(
+                    pack = pack,
+                    isInstalled = pack.id in uiState.installedPackIds,
+                    selectedVoiceId = uiState.selectedVoiceId,
                     downloadState = uiState.downloadState,
                     isAnyDownloadBusy = isAnyDownloadBusy,
-                    onDownload = { viewModel.downloadModel(model.id) },
-                    onSelect = { viewModel.selectModel(model.id) },
-                    onDelete = { viewModel.deleteModel(model.id) },
+                    onDownload = { viewModel.downloadPack(pack.id) },
+                    onSelectVoice = { voiceId -> viewModel.selectVoice(voiceId) },
+                    onDelete = { viewModel.deletePack(pack.id) },
                 )
             }
 
@@ -186,17 +189,20 @@ fun SettingsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VoiceModelCard(
-    model: VoiceModelSpec,
+private fun VoicePackCard(
+    pack: VoicePackSpec,
     isInstalled: Boolean,
-    isSelected: Boolean,
+    selectedVoiceId: String,
     downloadState: VoiceDownloadState,
     isAnyDownloadBusy: Boolean,
     onDownload: () -> Unit,
-    onSelect: () -> Unit,
+    onSelectVoice: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
+    val hasActiveVoice = isInstalled && pack.voices.any { it.id == selectedVoiceId }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -211,26 +217,31 @@ private fun VoiceModelCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${model.displayName} • ${model.languageLabel}",
+                        text = pack.displayName,
                         style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = "${pack.subtitle} • ~${pack.approximateSizeMb} MB",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${model.description} (~${model.approximateSizeMb} MB)",
+                        text = pack.description,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (isSelected) {
+                if (hasActiveVoice) {
                     Icon(
                         imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = "Active voice",
+                        contentDescription = "Active voice pack",
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
 
-            if (downloadState is VoiceDownloadState.Downloading && downloadState.modelId == model.id) {
+            if (downloadState is VoiceDownloadState.Downloading && downloadState.packId == pack.id) {
                 val progress = downloadState.progress
                 Spacer(modifier = Modifier.height(12.dp))
                 LinearProgressIndicator(
@@ -243,60 +254,75 @@ private fun VoiceModelCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            } else if (downloadState is VoiceDownloadState.Extracting && downloadState.modelId == model.id) {
+            } else if (downloadState is VoiceDownloadState.Extracting && downloadState.packId == pack.id) {
                 Spacer(modifier = Modifier.height(12.dp))
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Extracting voice files...",
+                    text = "Extracting voice pack...",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            } else {
+            } else if (isInstalled) {
                 Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    when {
-                        isSelected -> {
+                if (pack.voices.size > 1) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        pack.voices.forEach { voice ->
+                            val selected = voice.id == selectedVoiceId
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectVoice(voice.id) },
+                                label = { Text("${voice.displayName} (${voice.languageLabel.substringBefore(' ')})") },
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = onDelete) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = null,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Remove Pack")
+                    }
+                } else {
+                    val onlyVoice = pack.voices.first()
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (onlyVoice.id == selectedVoiceId) {
                             FilledTonalButton(onClick = {}, enabled = false) {
                                 Text("Active")
                             }
-                            IconButton(onClick = onDelete) {
-                                Icon(
-                                    imageVector = Icons.Filled.DeleteOutline,
-                                    contentDescription = "Delete voice model",
-                                )
-                            }
-                        }
-
-                        isInstalled -> {
-                            Button(onClick = onSelect) {
+                        } else {
+                            Button(onClick = { onSelectVoice(onlyVoice.id) }) {
                                 Text("Use Voice")
                             }
-                            IconButton(onClick = onDelete) {
-                                Icon(
-                                    imageVector = Icons.Filled.DeleteOutline,
-                                    contentDescription = "Delete voice model",
-                                )
-                            }
                         }
-
-                        else -> {
-                            Button(
-                                onClick = onDownload,
-                                enabled = !isAnyDownloadBusy,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Download,
-                                    contentDescription = null,
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Download")
-                            }
+                        IconButton(onClick = onDelete) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "Delete voice pack",
+                            )
                         }
                     }
+                }
+            } else {
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = onDownload,
+                    enabled = !isAnyDownloadBusy,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Download,
+                        contentDescription = null,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Download")
                 }
             }
         }

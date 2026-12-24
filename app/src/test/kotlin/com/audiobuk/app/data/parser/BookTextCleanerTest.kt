@@ -45,4 +45,29 @@ class BookTextCleanerTest {
             assertTrue(pageText.contains("Body paragraph on page ${index + 1}"))
         }
     }
+
+    @Test
+    fun joinsMidSentencePageBreaksWithoutForcingParagraphs() {
+        val pages = listOf(
+            "Paul looked out across the open",
+            "desert as the wind rose.",
+            "The second paragraph begins after a full stop.",
+        )
+
+        val joined = BookTextCleaner.joinPagesPreservingSentences(pages)
+        assertEquals(
+            "Paul looked out across the open desert as the wind rose.\n\nThe second paragraph begins after a full stop.",
+            joined,
+        )
+    }
+
+    @Test
+    fun convertsSceneDividersAndSmoothsEmDashes() {
+        val raw = "He paused—listening closely.\n\n* * *\n\nLater that night."
+        val cleaned = BookTextCleaner.cleanForNarration(raw)
+        assertEquals(
+            "He paused — listening closely.\n\n${BookTextCleaner.SCENE_BREAK_MARKER}\n\nLater that night.",
+            cleaned,
+        )
+    }
 }

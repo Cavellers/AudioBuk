@@ -9,7 +9,7 @@ import com.audiobuk.app.data.repository.LibraryRepository
 import com.audiobuk.app.data.tts.ChapterCacheScheduler
 import com.audiobuk.app.data.tts.VoiceModelCatalog
 import com.audiobuk.app.data.tts.VoiceModelManager
-import com.audiobuk.app.data.tts.VoiceModelSpec
+import com.audiobuk.app.data.tts.VoiceProfile
 import com.audiobuk.app.playback.AudiobookPlaybackController
 import com.audiobuk.app.playback.PlaybackState
 import com.audiobuk.app.playback.SleepTimerManager
@@ -25,7 +25,7 @@ data class PlayerUiState(
     val book: BookEntity? = null,
     val chapters: List<ChapterEntity> = emptyList(),
     val bookmarks: List<BookmarkEntity> = emptyList(),
-    val installedVoices: List<VoiceModelSpec> = emptyList(),
+    val installedVoices: List<VoiceProfile> = emptyList(),
     val activeVoiceId: String? = null,
     val activeVoiceName: String = "",
     val selectedChapterIndex: Int = 0,
@@ -73,7 +73,7 @@ class PlayerViewModel(
 
     private data class VoiceUiSlice(
         val selectedVoiceId: String,
-        val installedVoiceIds: Set<String>,
+        val installedPackIds: Set<String>,
     )
 
     private data class ControlState(
@@ -95,7 +95,7 @@ class PlayerViewModel(
                 showVoiceRequiredDialog,
                 sleepTimerManager.state,
                 statusMessage,
-                combine(voiceModelManager.selectedModelId, voiceModelManager.installedModelIds, ::VoiceUiSlice),
+                combine(voiceModelManager.selectedVoiceId, voiceModelManager.installedPackIds, ::VoiceUiSlice),
             ) { overrideIdx, voiceDialog, timer, message, voiceSlice ->
                 ControlState(overrideIdx, voiceDialog, timer, message, voiceSlice)
             },
@@ -168,7 +168,7 @@ class PlayerViewModel(
 
     fun switchVoice(voiceModelId: String) {
         if (voiceModelManager.resolveInstalledVoice(voiceModelId) == null) return
-        val label = VoiceModelCatalog.findById(voiceModelId)?.displayName ?: "voice"
+        val label = VoiceModelCatalog.findVoiceById(voiceModelId)?.displayName ?: "voice"
         playbackController.switchVoice(voiceModelId)
         statusMessage.value = "Switched narrator to $label"
     }
@@ -323,7 +323,7 @@ class PlayerViewModel(
         playback: PlaybackState,
         controls: ControlState,
     ): PlayerUiState {
-        val installedVoices = VoiceModelCatalog.models.filter { it.id in controls.voice.installedVoiceIds }
+        val installedVoices = VoiceModelCatalog.allVoices.filter { it.packId in controls.voice.installedPackIds }
         val resolvedActiveVoice = installedVoices.firstOrNull { it.id == controls.voice.selectedVoiceId }
             ?: installedVoices.firstOrNull()
 
