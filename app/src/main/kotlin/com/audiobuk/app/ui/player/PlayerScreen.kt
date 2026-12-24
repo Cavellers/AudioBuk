@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -72,7 +73,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.audiobuk.app.data.local.entity.ChapterEntity
 import com.audiobuk.app.data.model.ChapterCacheStatus
 import com.audiobuk.app.playback.PlaybackSpeedConfig
 import com.audiobuk.app.playback.SleepTimerPresets
@@ -95,6 +95,7 @@ fun PlayerScreen(
 
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
+    var showVoiceSheet by remember { mutableStateOf(false) }
     var showBookmarksSheet by remember { mutableStateOf(false) }
     var showChaptersSheet by remember { mutableStateOf(false) }
     var isScrubbing by remember { mutableStateOf(false) }
@@ -194,14 +195,14 @@ fun PlayerScreen(
                         coverPath = book.coverPath,
                         contentDescription = book.title,
                         modifier = Modifier
-                            .fillMaxWidth(0.58f)
+                            .fillMaxWidth(0.56f)
                             .aspectRatio(0.74f),
                         shape = MaterialTheme.shapes.extraLarge,
                         placeholderIcon = Icons.Filled.Headphones,
                         placeholderIconSize = 80.dp,
                     )
 
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(18.dp))
 
                     Text(
                         text = chapter?.title ?: "No chapter selected",
@@ -227,15 +228,70 @@ fun PlayerScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
 
-                    if (chapter != null && chapter.cacheStatus != ChapterCacheStatus.CACHED) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        ChapterCacheBanner(
-                            chapter = chapter,
-                            onGenerateClick = { viewModel.cacheCurrentChapter(autoPlayWhenReady = true) },
+                    if (!uiState.hasInstalledVoice) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Download an offline voice to start listening",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Button(onClick = onOpenSettings) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Voices")
+                                }
+                            }
+                        }
+                    } else if (uiState.isSynthesizingChunk) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Preparing ${uiState.activeVoiceName.ifBlank { "voice" }}...",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    } else if (uiState.totalChunks > 0) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val statusText = if (uiState.cachedChunkCount >= uiState.totalChunks) {
+                            "${uiState.activeVoiceName} • Chapter cached"
+                        } else {
+                            "${uiState.activeVoiceName} • Rolling (${uiState.cachedChunkCount}/${uiState.totalChunks} segments)"
+                        }
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     Slider(
                         value = sliderValue,
@@ -298,11 +354,9 @@ fun PlayerScreen(
                         FilledIconButton(
                             onClick = { viewModel.togglePlayPause() },
                             modifier = Modifier.size(64.dp),
-                            enabled = chapter != null &&
-                                chapter.cacheStatus != ChapterCacheStatus.GENERATING &&
-                                chapter.cacheStatus != ChapterCacheStatus.QUEUED,
+                            enabled = chapter != null,
                         ) {
-                            if (uiState.isBuffering) {
+                            if (uiState.isBuffering || uiState.isSynthesizingChunk) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(28.dp),
                                     strokeWidth = 3.dp,
@@ -342,6 +396,17 @@ fun PlayerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                     ) {
+                        TextButton(onClick = { showVoiceSheet = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.RecordVoiceOver,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = " ${uiState.activeVoiceName.ifBlank { "Voice" }}",
+                                maxLines = 1,
+                            )
+                        }
                         TextButton(onClick = { showSpeedSheet = true }) {
                             Icon(
                                 imageVector = Icons.Filled.Speed,
@@ -384,14 +449,88 @@ fun PlayerScreen(
                             )
                             Text(
                                 text = if (uiState.bookmarks.isNotEmpty()) {
-                                    " Bookmarks (${uiState.bookmarks.size})"
+                                    " (${uiState.bookmarks.size})"
                                 } else {
-                                    " Bookmark"
+                                    " Mark"
                                 },
                             )
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (showVoiceSheet) {
+        ModalBottomSheet(onDismissRequest = { showVoiceSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+            ) {
+                Text(
+                    text = "Narrator Voice",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Switching voices resumes from the current sentence.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                if (uiState.installedVoices.isEmpty()) {
+                    Text(
+                        text = "No offline voices installed yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                } else {
+                    uiState.installedVoices.forEach { voice ->
+                        val isSelected = voice.id == uiState.activeVoiceId
+                        ListItem(
+                            modifier = Modifier.clickable {
+                                if (!isSelected) {
+                                    viewModel.switchVoice(voice.id)
+                                }
+                                showVoiceSheet = false
+                            },
+                            headlineContent = {
+                                Text(
+                                    text = "${voice.displayName} • ${voice.languageLabel}",
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                            },
+                            supportingContent = { Text(voice.description) },
+                            trailingContent = {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = "Active voice",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            },
+                        )
+                        HorizontalDivider()
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = {
+                        showVoiceSheet = false
+                        onOpenSettings()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Download or Manage Voices")
+                }
+                Spacer(modifier = Modifier.height(20.dp))
             }
         }
     }
@@ -646,6 +785,8 @@ fun PlayerScreen(
                 ) {
                     items(items = uiState.chapters, key = { it.id }) { chapter ->
                         val isSelected = chapter.chapterIndex == uiState.selectedChapterIndex
+                        val cachedForActiveVoice = chapter.cacheStatus == ChapterCacheStatus.CACHED &&
+                            chapter.cachedVoiceId == uiState.activeVoiceId
                         ListItem(
                             modifier = Modifier.clickable {
                                 viewModel.selectChapter(chapter.chapterIndex)
@@ -665,17 +806,16 @@ fun PlayerScreen(
                             },
                             supportingContent = {
                                 Text(
-                                    text = when (chapter.cacheStatus) {
-                                        ChapterCacheStatus.CACHED -> "Cached • ${formatPlaybackTime(chapter.durationMs)}"
-                                        ChapterCacheStatus.GENERATING -> "Generating audio..."
-                                        ChapterCacheStatus.QUEUED -> "Queued"
-                                        ChapterCacheStatus.FAILED -> "Synthesis failed"
-                                        ChapterCacheStatus.NOT_CACHED -> "Not cached"
+                                    text = when {
+                                        cachedForActiveVoice -> "Cached • ${formatPlaybackTime(chapter.durationMs)}"
+                                        chapter.cacheStatus == ChapterCacheStatus.GENERATING -> "Caching audio..."
+                                        chapter.cacheStatus == ChapterCacheStatus.QUEUED -> "Queued"
+                                        else -> "Streams on play"
                                     },
                                 )
                             },
                             trailingContent = {
-                                if (chapter.cacheStatus == ChapterCacheStatus.CACHED) {
+                                if (cachedForActiveVoice) {
                                     Icon(
                                         imageVector = Icons.Filled.CheckCircle,
                                         contentDescription = "Cached",
@@ -697,7 +837,7 @@ fun PlayerScreen(
             onDismissRequest = { viewModel.dismissVoiceRequiredDialog() },
             title = { Text("Offline voice required") },
             text = {
-                Text("Download a free offline neural voice in Settings before generating chapter audio.")
+                Text("Download a free offline neural voice in Settings to start listening.")
             },
             confirmButton = {
                 TextButton(
@@ -715,79 +855,5 @@ fun PlayerScreen(
                 }
             },
         )
-    }
-}
-
-@Composable
-private fun ChapterCacheBanner(
-    chapter: ChapterEntity,
-    onGenerateClick: () -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            when (chapter.cacheStatus) {
-                ChapterCacheStatus.GENERATING,
-                ChapterCacheStatus.QUEUED,
-                -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.5.dp,
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = if (chapter.cacheStatus == ChapterCacheStatus.GENERATING) {
-                                "Generating chapter audio..."
-                            } else {
-                                "Queued for audio synthesis..."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
-
-                ChapterCacheStatus.NOT_CACHED,
-                ChapterCacheStatus.FAILED,
-                -> {
-                    Text(
-                        text = if (chapter.cacheStatus == ChapterCacheStatus.FAILED) {
-                            chapter.cacheError ?: "Audio generation failed"
-                        } else {
-                            "Chapter audio not cached yet"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Button(onClick = onGenerateClick) {
-                        Icon(
-                            imageVector = Icons.Filled.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (chapter.cacheStatus == ChapterCacheStatus.FAILED) "Retry" else "Generate")
-                    }
-                }
-
-                ChapterCacheStatus.CACHED -> Unit
-            }
-        }
     }
 }

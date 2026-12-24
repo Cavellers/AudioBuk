@@ -9,6 +9,7 @@ import com.audiobuk.app.data.model.ChapterCacheStatus
 import com.audiobuk.app.data.repository.BookImportManager
 import com.audiobuk.app.data.repository.LibraryRepository
 import com.audiobuk.app.data.tts.ChapterCacheScheduler
+import com.audiobuk.app.data.tts.VoiceModelCatalog
 import com.audiobuk.app.data.tts.VoiceModelManager
 import com.audiobuk.app.playback.AudiobookPlaybackController
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,8 @@ data class BookDetailUiState(
     val book: BookEntity? = null,
     val chapters: List<ChapterEntity> = emptyList(),
     val bookmarks: List<BookmarkEntity> = emptyList(),
+    val activeVoiceId: String? = null,
+    val activeVoiceName: String = "",
     val hasInstalledVoice: Boolean = false,
     val isLoading: Boolean = true,
     val showVoiceRequiredDialog: Boolean = false,
@@ -47,14 +50,19 @@ class BookDetailViewModel(
             libraryRepository.observeBook(bookId),
             libraryRepository.observeChapters(bookId),
             libraryRepository.observeBookmarks(bookId),
-            voiceModelManager.installedModelIds,
+            combine(voiceModelManager.selectedModelId, voiceModelManager.installedModelIds, ::Pair),
             showVoiceRequiredDialog,
-        ) { book, chapters, bookmarks, installedVoices, showVoiceDialog ->
+        ) { book, chapters, bookmarks, voiceState, showVoiceDialog ->
+            val (selectedId, installedIds) = voiceState
+            val activeVoice = VoiceModelCatalog.models.firstOrNull { it.id == selectedId && it.id in installedIds }
+                ?: VoiceModelCatalog.models.firstOrNull { it.id in installedIds }
             BookDetailUiState(
                 book = book,
                 chapters = chapters,
                 bookmarks = bookmarks,
-                hasInstalledVoice = installedVoices.isNotEmpty(),
+                activeVoiceId = activeVoice?.id,
+                activeVoiceName = activeVoice?.displayName.orEmpty(),
+                hasInstalledVoice = installedIds.isNotEmpty(),
                 isLoading = false,
                 showVoiceRequiredDialog = showVoiceDialog,
             )
