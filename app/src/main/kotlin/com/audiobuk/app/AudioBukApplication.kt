@@ -1,6 +1,7 @@
 package com.audiobuk.app
 
 import android.app.Application
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 
 class AudioBukApplication : Application() {
     lateinit var container: AppContainer
@@ -8,6 +9,7 @@ class AudioBukApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        PDFBoxResourceLoader.init(applicationContext)
         container = AppContainer(this)
     }
 }
