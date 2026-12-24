@@ -6,6 +6,7 @@ data class VoiceModelSpec(
     val languageLabel: String,
     val description: String,
     val archiveUrl: String,
+    val sha256: String,
     val approximateSizeMb: Int,
 )
 
@@ -17,6 +18,7 @@ object VoiceModelCatalog {
             languageLabel = "English (US)",
             description = "Balanced narration voice suited for long listening sessions",
             archiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2",
+            sha256 = "9e3febfacf0abf4270172d2958bcec246032b7e88efc2720840cc80c93de334e",
             approximateSizeMb = 64,
         ),
         VoiceModelSpec(
@@ -25,6 +27,7 @@ object VoiceModelCatalog {
             languageLabel = "English (UK)",
             description = "Clear British narrator voice for fiction and non-fiction",
             archiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-alan-medium.tar.bz2",
+            sha256 = "a48d4017da0f77668b27bed63fe6e04dd64c6397e1fadad4f460efb0ef7c9012",
             approximateSizeMb = 64,
         ),
         VoiceModelSpec(
@@ -33,6 +36,7 @@ object VoiceModelCatalog {
             languageLabel = "English (US)",
             description = "Smooth female voice with clear articulation",
             archiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-amy-medium.tar.bz2",
+            sha256 = "9a5d1fc497f85e8022b785bff5f8105203b1e33099ee6265203efc70b0cb0264",
             approximateSizeMb = 64,
         ),
     )

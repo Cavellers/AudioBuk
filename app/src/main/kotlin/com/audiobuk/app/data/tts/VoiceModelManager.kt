@@ -15,6 +15,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 sealed interface VoiceDownloadState {
     data object Idle : VoiceDownloadState
@@ -88,8 +89,11 @@ class VoiceModelManager(
             stagingDir.deleteRecursively()
 
             _downloadState.value = VoiceDownloadState.Downloading(spec.id, 0f)
-            downloadArchive(spec.archiveUrl, tempArchive) { progress ->
+            val actualSha256 = downloadArchive(spec.archiveUrl, tempArchive) { progress ->
                 _downloadState.value = VoiceDownloadState.Downloading(spec.id, progress)
+            }
+            if (!actualSha256.equals(spec.sha256, ignoreCase = true)) {
+                throw SecurityException("Voice archive checksum verification failed.")
             }
 
             ensureActive()
@@ -150,24 +154,29 @@ class VoiceModelManager(
         urlString: String,
         destination: File,
         onProgress: (Float) -> Unit,
-    ) {
+    ): String {
         var currentUrl = urlString
         var redirects = 0
         var connection: HttpURLConnection
 
         while (true) {
-            connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+            val parsedUrl = URL(currentUrl)
+            if (!parsedUrl.protocol.equals("https", ignoreCase = true)) {
+                throw SecurityException("Refused non-HTTPS voice model URL.")
+            }
+            connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 20_000
                 readTimeout = 60_000
-                instanceFollowRedirects = true
+                instanceFollowRedirects = false
                 requestMethod = "GET"
             }
             val status = connection.responseCode
             if (status in 300..399) {
                 val nextLocation = connection.getHeaderField("Location")
                     ?: throw IllegalStateException("Redirect missing Location header")
+                val resolvedUrl = URL(parsedUrl, nextLocation).toString()
                 connection.disconnect()
-                currentUrl = nextLocation
+                currentUrl = resolvedUrl
                 redirects++
                 if (redirects > 5) throw IllegalStateException("Too many redirects while downloading voice model")
             } else if (status == HttpURLConnection.HTTP_OK) {
@@ -178,6 +187,7 @@ class VoiceModelManager(
             }
         }
 
+        val digest = MessageDigest.getInstance("SHA-256")
         try {
             val totalBytes = connection.contentLengthLong
             BufferedInputStream(connection.inputStream).use { input ->
@@ -189,6 +199,7 @@ class VoiceModelManager(
                         kotlin.coroutines.coroutineContext.ensureActive()
                         val read = input.read(buffer)
                         if (read <= 0) break
+                        digest.update(buffer, 0, read)
                         output.write(buffer, 0, read)
                         downloaded += read
                         if (totalBytes > 0L) {
@@ -204,10 +215,15 @@ class VoiceModelManager(
         } finally {
             connection.disconnect()
         }
+
+        return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
     }
 
     private fun extractTarBz2(archiveFile: File, outputDir: File) {
         val canonicalRoot = outputDir.canonicalPath + File.separator
+        var entryCount = 0
+        var totalExtractedBytes = 0L
+
         FileInputStream(archiveFile).use { fis ->
             BufferedInputStream(fis).use { bis ->
                 BZip2CompressorInputStream(bis).use { bzIn ->
@@ -215,18 +231,29 @@ class VoiceModelManager(
                         val buffer = ByteArray(16 * 1024)
                         while (true) {
                             val entry = tarIn.nextEntry ?: break
+                            entryCount++
+                            if (entryCount > MAX_ARCHIVE_ENTRIES) {
+                                throw SecurityException("Voice archive contains too many entries.")
+                            }
+                            if (entry.isSymbolicLink || entry.isLink) {
+                                continue
+                            }
                             val target = File(outputDir, entry.name)
                             if (!target.canonicalPath.startsWith(canonicalRoot)) {
                                 throw SecurityException("Blocked unsafe archive path: ${entry.name}")
                             }
                             if (entry.isDirectory) {
                                 target.mkdirs()
-                            } else {
+                            } else if (entry.isFile) {
                                 target.parentFile?.mkdirs()
                                 FileOutputStream(target).use { out ->
                                     while (true) {
                                         val count = tarIn.read(buffer)
                                         if (count <= 0) break
+                                        totalExtractedBytes += count
+                                        if (totalExtractedBytes > MAX_EXTRACTED_BYTES) {
+                                            throw SecurityException("Voice archive exceeds maximum extracted size.")
+                                        }
                                         out.write(buffer, 0, count)
                                     }
                                 }
@@ -255,5 +282,7 @@ class VoiceModelManager(
     companion object {
         private const val PREFS_NAME = "audiobuk_prefs"
         private const val KEY_SELECTED_MODEL = "selected_voice_model_id"
+        private const val MAX_ARCHIVE_ENTRIES = 5_000
+        private const val MAX_EXTRACTED_BYTES = 250L * 1024L * 1024L
     }
 }

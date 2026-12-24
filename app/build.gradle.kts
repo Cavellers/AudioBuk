@@ -5,6 +5,40 @@ plugins {
   alias(libs.plugins.ksp)
 }
 
+val appVersionName =
+  providers.gradleProperty("versionName")
+    .orElse(providers.environmentVariable("AUDIOBUK_VERSION_NAME"))
+    .getOrElse("1.0.0")
+
+val appVersionCode =
+  providers.gradleProperty("versionCode")
+    .orElse(providers.environmentVariable("AUDIOBUK_VERSION_CODE"))
+    .map { it.toIntOrNull() ?: 10000 }
+    .getOrElse(10000)
+
+val releaseKeystorePath =
+  providers.gradleProperty("keystorePath")
+    .orElse(providers.environmentVariable("AUDIOBUK_KEYSTORE_PATH"))
+    .orNull
+val releaseKeystorePassword =
+  providers.gradleProperty("keystorePassword")
+    .orElse(providers.environmentVariable("AUDIOBUK_KEYSTORE_PASSWORD"))
+    .orNull
+val releaseKeyAlias =
+  providers.gradleProperty("keyAlias")
+    .orElse(providers.environmentVariable("AUDIOBUK_KEY_ALIAS"))
+    .orNull
+val releaseKeyPassword =
+  providers.gradleProperty("keyPassword")
+    .orElse(providers.environmentVariable("AUDIOBUK_KEY_PASSWORD"))
+    .orNull
+
+val hasReleaseSigning =
+  !releaseKeystorePath.isNullOrBlank() &&
+    !releaseKeystorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
+
 android {
   namespace = "com.audiobuk.app"
   compileSdk = 36
@@ -12,14 +46,28 @@ android {
     applicationId = "com.audiobuk.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = appVersionCode
+    versionName = appVersionName
+  }
+
+  signingConfigs {
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = file(releaseKeystorePath!!)
+        storePassword = releaseKeystorePassword
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPassword
+      }
+    }
   }
 
   buildTypes {
     release {
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      if (hasReleaseSigning) {
+        signingConfig = signingConfigs.getByName("release")
+      }
     }
   }
   compileOptions {
@@ -62,17 +110,13 @@ dependencies {
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.material.icons.extended)
-  // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)
-  // Instrumented tests
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
 
-  // Local tests: jUnit, coroutines, Android runner
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
 
-  // Instrumented tests: jUnit rules and runners
   androidTestImplementation(libs.androidx.test.core)
   androidTestImplementation(libs.androidx.test.ext.junit)
   androidTestImplementation(libs.androidx.test.runner)
