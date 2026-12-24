@@ -5,11 +5,13 @@ import androidx.lifecycle.viewModelScope
 import com.audiobuk.app.data.local.entity.BookEntity
 import com.audiobuk.app.data.local.entity.BookmarkEntity
 import com.audiobuk.app.data.local.entity.ChapterEntity
+import com.audiobuk.app.data.repository.BookImportManager
 import com.audiobuk.app.data.repository.LibraryRepository
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 data class BookDetailUiState(
     val book: BookEntity? = null,
@@ -19,8 +21,9 @@ data class BookDetailUiState(
 )
 
 class BookDetailViewModel(
-    bookId: Long,
+    private val bookId: Long,
     libraryRepository: LibraryRepository,
+    private val bookImportManager: BookImportManager,
 ) : ViewModel() {
     val uiState: StateFlow<BookDetailUiState> =
         combine(
@@ -39,4 +42,11 @@ class BookDetailViewModel(
             started = SharingStarted.WhileSubscribed(5_000L),
             initialValue = BookDetailUiState(),
         )
+
+    fun deleteBook(onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            bookImportManager.deleteBook(bookId)
+            onDeleted()
+        }
+    }
 }

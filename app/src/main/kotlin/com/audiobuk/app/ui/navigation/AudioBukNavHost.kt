@@ -29,13 +29,15 @@ fun AudioBukNavHost(
         entryProvider = entryProvider {
             entry<LibraryDestination> {
                 val viewModel = viewModel<LibraryViewModel> {
-                    LibraryViewModel(container.libraryRepository)
+                    LibraryViewModel(
+                        libraryRepository = container.libraryRepository,
+                        bookImportManager = container.bookImportManager,
+                    )
                 }
                 LibraryScreen(
                     viewModel = viewModel,
                     onBookClick = { bookId -> backStack.add(BookDetailDestination(bookId)) },
                     onSettingsClick = { backStack.add(SettingsDestination) },
-                    onImportClick = {},
                 )
             }
 
@@ -44,6 +46,7 @@ fun AudioBukNavHost(
                     BookDetailViewModel(
                         bookId = destination.bookId,
                         libraryRepository = container.libraryRepository,
+                        bookImportManager = container.bookImportManager,
                     )
                 }
                 BookDetailScreen(
