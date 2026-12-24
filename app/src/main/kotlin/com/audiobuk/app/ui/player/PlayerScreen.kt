@@ -30,7 +30,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -42,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.audiobuk.app.ui.common.BookCoverImage
 import com.audiobuk.app.ui.common.formatPlaybackTime
 import java.util.Locale
 
@@ -113,22 +113,16 @@ fun PlayerScreen(
                         .padding(horizontal = 24.dp, vertical = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Surface(
+                    BookCoverImage(
+                        coverPath = book.coverPath,
+                        contentDescription = book.title,
                         modifier = Modifier
-                            .fillMaxWidth(0.7f)
-                            .aspectRatio(1f),
+                            .fillMaxWidth(0.66f)
+                            .aspectRatio(0.72f),
                         shape = MaterialTheme.shapes.extraLarge,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Headphones,
-                                contentDescription = null,
-                                modifier = Modifier.size(88.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
+                        placeholderIcon = Icons.Filled.Headphones,
+                        placeholderIconSize = 88.dp,
+                    )
 
                     Spacer(modifier = Modifier.height(24.dp))
 
