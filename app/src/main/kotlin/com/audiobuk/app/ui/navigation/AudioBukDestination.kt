@@ -17,4 +17,7 @@ data class PlayerDestination(
 ) : NavKey
 
 @Serializable
+data class PronunciationsDestination(val bookId: Long) : NavKey
+
+@Serializable
 data object SettingsDestination : NavKey

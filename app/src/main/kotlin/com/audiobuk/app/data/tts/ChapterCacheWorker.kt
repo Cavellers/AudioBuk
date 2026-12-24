@@ -37,6 +37,7 @@ class ChapterCacheWorker(
             ?: return Result.failure()
 
         val book = repository.getBook(bookId) ?: return Result.failure()
+        val pronunciationRules = repository.getEnabledPronunciationRules(bookId)
         val chaptersToSynthesize = resolveTargetChapters(
             bookId = bookId,
             voiceId = activeVoice.profile.id,
@@ -76,11 +77,13 @@ class ChapterCacheWorker(
             )
 
             try {
+                val spokenTitle = PronunciationProcessor.apply(chapter.title, pronunciationRules)
+                val spokenBody = PronunciationProcessor.apply(chapter.textContent, pronunciationRules)
                 val result = synthesizer.synthesizeChapter(
                     bookId = bookId,
                     chapterId = chapter.id,
-                    chapterTitle = chapter.title,
-                    textContent = chapter.textContent,
+                    chapterTitle = spokenTitle,
+                    textContent = spokenBody,
                     voiceId = activeVoice.profile.id,
                 ) { completed, total ->
                     val pct = if (total > 0) ((completed * 100) / total).coerceIn(0, 100) else 0

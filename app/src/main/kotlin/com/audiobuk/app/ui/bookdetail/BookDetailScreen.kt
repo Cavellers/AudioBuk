@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Spellcheck
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -71,6 +72,7 @@ fun BookDetailScreen(
     viewModel: BookDetailViewModel,
     onBack: () -> Unit,
     onOpenPlayer: (Long, Int?, Long?) -> Unit,
+    onOpenPronunciations: (Long) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -99,7 +101,14 @@ fun BookDetailScreen(
                     }
                 },
                 actions = {
-                    if (uiState.book != null) {
+                    val activeBook = uiState.book
+                    if (activeBook != null) {
+                        IconButton(onClick = { onOpenPronunciations(activeBook.id) }) {
+                            Icon(
+                                imageVector = Icons.Filled.Spellcheck,
+                                contentDescription = "Pronunciations",
+                            )
+                        }
                         IconButton(onClick = { showDeleteDialog = true }) {
                             Icon(
                                 imageVector = Icons.Filled.DeleteOutline,
