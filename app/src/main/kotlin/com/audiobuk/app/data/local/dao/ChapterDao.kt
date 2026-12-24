@@ -49,6 +49,11 @@ interface ChapterDao {
     suspend fun resetPendingStatusesForBook(bookId: Long)
 
     @Query(
+        "UPDATE chapters SET cacheStatus = 'NOT_CACHED', audioFilePath = NULL, cachedVoiceId = NULL, durationMs = 0, cacheError = NULL WHERE bookId = :bookId"
+    )
+    suspend fun clearBookCacheStates(bookId: Long)
+
+    @Query(
         "UPDATE chapters SET cacheStatus = 'NOT_CACHED', audioFilePath = NULL, cachedVoiceId = NULL, durationMs = 0, cacheError = NULL"
     )
     suspend fun clearAllCacheStates()
