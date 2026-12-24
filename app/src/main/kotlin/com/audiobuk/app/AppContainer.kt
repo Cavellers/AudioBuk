@@ -6,20 +6,28 @@ import com.audiobuk.app.data.repository.BookImportManager
 import com.audiobuk.app.data.repository.LibraryRepository
 import com.audiobuk.app.data.repository.RoomLibraryRepository
 import com.audiobuk.app.data.tts.ChapterCacheScheduler
+import com.audiobuk.app.data.tts.ChapterChunkStore
 import com.audiobuk.app.data.tts.ChapterSynthesizer
 import com.audiobuk.app.data.tts.SherpaOnnxSynthesizer
 import com.audiobuk.app.data.tts.VoiceModelManager
 import com.audiobuk.app.playback.AudiobookPlaybackController
 import com.audiobuk.app.playback.SleepTimerManager
+import java.io.File
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     val database: AudioBukDatabase = AudioBukDatabase.create(appContext)
     val libraryRepository: LibraryRepository = RoomLibraryRepository(database)
-    val bookImportManager: BookImportManager = BookImportManager(appContext, libraryRepository)
+    val chapterChunkStore: ChapterChunkStore = ChapterChunkStore(File(appContext.filesDir, "audio_cache"))
+    val bookImportManager: BookImportManager = BookImportManager(appContext, libraryRepository, chapterChunkStore)
     val voiceModelManager: VoiceModelManager = VoiceModelManager(appContext)
-    val chapterSynthesizer: ChapterSynthesizer = SherpaOnnxSynthesizer(appContext, voiceModelManager)
-    val chapterCacheScheduler: ChapterCacheScheduler = ChapterCacheScheduler(appContext, libraryRepository)
+    val chapterSynthesizer: ChapterSynthesizer = SherpaOnnxSynthesizer(voiceModelManager, chapterChunkStore)
+    val chapterCacheScheduler: ChapterCacheScheduler = ChapterCacheScheduler(
+        context = appContext,
+        libraryRepository = libraryRepository,
+        voiceModelManager = voiceModelManager,
+        chunkStore = chapterChunkStore,
+    )
 
     val sleepTimerManager: SleepTimerManager = SleepTimerManager(
         onTimerExpired = { playbackController.pause() },

@@ -59,9 +59,11 @@ class SettingsViewModel(
     }
 
     fun selectModel(modelId: String) {
-        if (modelId in uiState.value.installedModelIds) {
+        if (modelId in voiceModelManager.installedModelIds.value) {
             voiceModelManager.selectModel(modelId)
-            chapterSynthesizer.releaseEngine()
+            viewModelScope.launch {
+                chapterSynthesizer.releaseEngine()
+            }
         }
     }
 

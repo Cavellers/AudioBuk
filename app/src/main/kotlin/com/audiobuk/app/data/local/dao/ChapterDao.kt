@@ -23,12 +23,13 @@ interface ChapterDao {
     suspend fun insertChapters(chapters: List<ChapterEntity>)
 
     @Query(
-        "UPDATE chapters SET cacheStatus = :status, audioFilePath = :audioFilePath, durationMs = :durationMs, cacheError = :error WHERE id = :chapterId"
+        "UPDATE chapters SET cacheStatus = :status, audioFilePath = :audioFilePath, cachedVoiceId = :cachedVoiceId, durationMs = :durationMs, cacheError = :error WHERE id = :chapterId"
     )
     suspend fun updateCacheState(
         chapterId: Long,
         status: ChapterCacheStatus,
         audioFilePath: String?,
+        cachedVoiceId: String?,
         durationMs: Long,
         error: String?,
     )
@@ -48,7 +49,7 @@ interface ChapterDao {
     suspend fun resetPendingStatusesForBook(bookId: Long)
 
     @Query(
-        "UPDATE chapters SET cacheStatus = 'NOT_CACHED', audioFilePath = NULL, durationMs = 0, cacheError = NULL"
+        "UPDATE chapters SET cacheStatus = 'NOT_CACHED', audioFilePath = NULL, cachedVoiceId = NULL, durationMs = 0, cacheError = NULL"
     )
     suspend fun clearAllCacheStates()
 }

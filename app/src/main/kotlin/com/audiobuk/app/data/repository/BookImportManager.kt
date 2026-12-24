@@ -10,6 +10,7 @@ import com.audiobuk.app.data.model.BookFormat
 import com.audiobuk.app.data.parser.BookParseException
 import com.audiobuk.app.data.parser.EpubBookParser
 import com.audiobuk.app.data.parser.PdfBookParser
+import com.audiobuk.app.data.tts.ChapterChunkStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -18,6 +19,7 @@ import java.util.UUID
 class BookImportManager(
     private val context: Context,
     private val libraryRepository: LibraryRepository,
+    private val chunkStore: ChapterChunkStore,
     private val pdfBookParser: PdfBookParser = PdfBookParser(),
     private val epubBookParser: EpubBookParser = EpubBookParser(),
 ) {
@@ -86,9 +88,10 @@ class BookImportManager(
         }
         chapters.forEach { chapter ->
             chapter.audioFilePath?.let { path ->
-                runCatching { File(path).delete() }
+                runCatching { File(path).deleteRecursively() }
             }
         }
+        chunkStore.deleteBookCache(bookId)
     }
 
     private fun resolveDisplayName(uri: Uri): String {

@@ -14,12 +14,15 @@ import java.io.File
 class ChapterCacheScheduler(
     context: Context,
     private val libraryRepository: LibraryRepository,
+    private val voiceModelManager: VoiceModelManager,
+    private val chunkStore: ChapterChunkStore,
 ) {
     private val appContext = context.applicationContext
     private val workManager = WorkManager.getInstance(appContext)
     private val cacheRootDir = File(appContext.filesDir, "audio_cache")
 
-    suspend fun enqueueChapter(bookId: Long, chapterId: Long) {
+    suspend fun enqueueChapter(bookId: Long, chapterId: Long, voiceId: String? = null) {
+        val resolvedVoiceId = voiceId ?: voiceModelManager.getActiveInstalledVoice()?.spec?.id ?: return
         libraryRepository.updateChapterCacheStatus(
             chapterId = chapterId,
             status = ChapterCacheStatus.QUEUED,
@@ -31,6 +34,7 @@ class ChapterCacheScheduler(
                 workDataOf(
                     ChapterCacheWorker.KEY_BOOK_ID to bookId,
                     ChapterCacheWorker.KEY_CHAPTER_ID to chapterId,
+                    ChapterCacheWorker.KEY_VOICE_ID to resolvedVoiceId,
                 )
             )
             .addTag(TAG_ALL_TTS)
@@ -44,11 +48,12 @@ class ChapterCacheScheduler(
         )
     }
 
-    suspend fun enqueueBook(bookId: Long) {
+    suspend fun enqueueBook(bookId: Long, voiceId: String? = null) {
+        val resolvedVoiceId = voiceId ?: voiceModelManager.getActiveInstalledVoice()?.spec?.id ?: return
         val chapters = libraryRepository.getChapters(bookId)
         val pending = chapters.filter { chapter ->
-            val path = chapter.audioFilePath
-            chapter.cacheStatus != ChapterCacheStatus.CACHED || path.isNullOrBlank() || !File(path).exists()
+            val expectedChunks = TextChunker.chunkChapter(chapter.title, chapter.textContent).size
+            !chunkStore.isChapterFullyCached(bookId, resolvedVoiceId, chapter.id, expectedChunks)
         }
         if (pending.isEmpty()) return
 
@@ -63,7 +68,12 @@ class ChapterCacheScheduler(
         }
 
         val request = OneTimeWorkRequestBuilder<ChapterCacheWorker>()
-            .setInputData(workDataOf(ChapterCacheWorker.KEY_BOOK_ID to bookId))
+            .setInputData(
+                workDataOf(
+                    ChapterCacheWorker.KEY_BOOK_ID to bookId,
+                    ChapterCacheWorker.KEY_VOICE_ID to resolvedVoiceId,
+                )
+            )
             .addTag(TAG_ALL_TTS)
             .addTag(bookTag(bookId))
             .build()
