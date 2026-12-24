@@ -21,8 +21,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Headphones
@@ -34,11 +36,13 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,6 +50,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
@@ -69,6 +75,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.audiobuk.app.data.local.entity.ChapterEntity
 import com.audiobuk.app.data.model.ChapterCacheStatus
 import com.audiobuk.app.playback.PlaybackSpeedConfig
+import com.audiobuk.app.playback.SleepTimerPresets
+import com.audiobuk.app.playback.SleepTimerState
 import com.audiobuk.app.ui.common.BookCoverImage
 import com.audiobuk.app.ui.common.formatPlaybackTime
 import java.util.Locale
@@ -86,6 +94,8 @@ fun PlayerScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showSpeedSheet by remember { mutableStateOf(false) }
+    var showSleepSheet by remember { mutableStateOf(false) }
+    var showBookmarksSheet by remember { mutableStateOf(false) }
     var showChaptersSheet by remember { mutableStateOf(false) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableFloatStateOf(0f) }
@@ -94,6 +104,12 @@ fun PlayerScreen(
         val err = uiState.errorMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(err)
         viewModel.clearPlaybackError()
+    }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val msg = uiState.statusMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearStatusMessage()
     }
 
     Scaffold(
@@ -334,21 +350,45 @@ fun PlayerScreen(
                             )
                             Text(text = String.format(Locale.US, " %.2gx", uiState.playbackSpeed))
                         }
-                        TextButton(onClick = {}) {
+                        val sleepLabel = when (val timer = uiState.sleepTimerState) {
+                            SleepTimerState.Off -> " Sleep"
+                            is SleepTimerState.Countdown -> " ${formatPlaybackTime(timer.remainingMs)}"
+                            SleepTimerState.EndOfChapter -> " End ch."
+                        }
+                        TextButton(
+                            onClick = { showSleepSheet = true },
+                            colors = if (uiState.sleepTimerState.isActive) {
+                                ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                )
+                            } else {
+                                ButtonDefaults.textButtonColors()
+                            },
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.Bedtime,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
-                            Text(" Sleep")
+                            Text(sleepLabel)
                         }
-                        TextButton(onClick = {}) {
+                        TextButton(onClick = { showBookmarksSheet = true }) {
                             Icon(
-                                imageVector = Icons.Filled.BookmarkAdd,
+                                imageVector = if (uiState.bookmarks.isNotEmpty()) {
+                                    Icons.Filled.Bookmark
+                                } else {
+                                    Icons.Filled.BookmarkAdd
+                                },
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
-                            Text(" Bookmark")
+                            Text(
+                                text = if (uiState.bookmarks.isNotEmpty()) {
+                                    " Bookmarks (${uiState.bookmarks.size})"
+                                } else {
+                                    " Bookmark"
+                                },
+                            )
                         }
                     }
                 }
@@ -394,6 +434,199 @@ fun PlayerScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+
+    if (showSleepSheet) {
+        ModalBottomSheet(onDismissRequest = { showSleepSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = "Sleep Timer",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = when (val timer = uiState.sleepTimerState) {
+                        SleepTimerState.Off -> "Off"
+                        is SleepTimerState.Countdown -> "Pausing in ${formatPlaybackTime(timer.remainingMs)}"
+                        SleepTimerState.EndOfChapter -> "Pausing at end of current chapter"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (uiState.sleepTimerState.isActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SleepTimerPresets.durationsMinutes.forEach { minutes ->
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                viewModel.startSleepTimerMinutes(minutes)
+                                showSleepSheet = false
+                            },
+                            label = { Text("$minutes min") },
+                        )
+                    }
+                    FilterChip(
+                        selected = uiState.sleepTimerState is SleepTimerState.EndOfChapter,
+                        onClick = {
+                            viewModel.setSleepAtEndOfChapter()
+                            showSleepSheet = false
+                        },
+                        label = { Text("End of chapter") },
+                    )
+                }
+                if (uiState.sleepTimerState.isActive) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (uiState.sleepTimerState is SleepTimerState.Countdown) {
+                            FilledTonalButton(
+                                onClick = { viewModel.extendSleepTimer() },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("+5 min")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.cancelSleepTimer()
+                                showSleepSheet = false
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Turn Off")
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+
+    if (showBookmarksSheet) {
+        var noteText by remember { mutableStateOf("") }
+        val chapterById = remember(uiState.chapters) { uiState.chapters.associateBy { it.id } }
+
+        ModalBottomSheet(onDismissRequest = { showBookmarksSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+            ) {
+                Text(
+                    text = "Bookmarks",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "${uiState.currentChapter?.title ?: "Current chapter"} • ${formatPlaybackTime(uiState.positionMs)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = noteText,
+                            onValueChange = { noteText = it },
+                            label = { Text("Optional note") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                viewModel.addBookmark(noteText)
+                                noteText = ""
+                            },
+                            enabled = uiState.currentChapter != null,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BookmarkAdd,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Save Bookmark")
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                if (uiState.bookmarks.isEmpty()) {
+                    Text(
+                        text = "No bookmarks saved for this book yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 20.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp),
+                    ) {
+                        items(items = uiState.bookmarks, key = { it.id }) { bookmark ->
+                            val chapterTitle = chapterById[bookmark.chapterId]?.title
+                                ?: "Chapter ${bookmark.chapterIndex + 1}"
+                            ListItem(
+                                modifier = Modifier.clickable {
+                                    viewModel.jumpToBookmark(bookmark)
+                                    showBookmarksSheet = false
+                                },
+                                headlineContent = {
+                                    Text(
+                                        text = bookmark.note.ifBlank { chapterTitle },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = if (bookmark.note.isNotBlank()) {
+                                            "$chapterTitle • ${formatPlaybackTime(bookmark.positionMs)}"
+                                        } else {
+                                            formatPlaybackTime(bookmark.positionMs)
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                trailingContent = {
+                                    IconButton(onClick = { viewModel.deleteBookmark(bookmark.id) }) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = "Delete bookmark",
+                                        )
+                                    }
+                                },
+                            )
+                            HorizontalDivider()
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }

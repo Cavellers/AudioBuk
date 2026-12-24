@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -41,11 +42,14 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.audiobuk.app.data.local.entity.BookmarkEntity
 import com.audiobuk.app.data.local.entity.ChapterEntity
 import com.audiobuk.app.data.model.ChapterCacheStatus
 import com.audiobuk.app.data.parser.BookTextCleaner
@@ -65,13 +70,14 @@ import com.audiobuk.app.ui.common.formatPlaybackTime
 fun BookDetailScreen(
     viewModel: BookDetailViewModel,
     onBack: () -> Unit,
-    onOpenPlayer: (Long, Int?) -> Unit,
+    onOpenPlayer: (Long, Int?, Long?) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showDeleteDialog by remember { mutableStateOf(false) }
     var previewChapter by remember { mutableStateOf<ChapterEntity?>(null) }
+    var selectedTab by remember { mutableIntStateOf(0) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -187,7 +193,7 @@ fun BookDetailScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Button(
-                                        onClick = { onOpenPlayer(book.id, null) },
+                                        onClick = { onOpenPlayer(book.id, null, null) },
                                         modifier = Modifier.weight(1f),
                                     ) {
                                         Icon(
@@ -230,22 +236,61 @@ fun BookDetailScreen(
                     }
 
                     item {
-                        Text(
-                            text = "Chapters (${uiState.chapters.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
+                        SecondaryTabRow(selectedTabIndex = selectedTab) {
+                            Tab(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                text = { Text("Chapters (${uiState.chapters.size})") },
+                            )
+                            Tab(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1 },
+                                text = { Text("Bookmarks (${uiState.bookmarks.size})") },
+                            )
+                        }
                     }
 
-                    items(items = uiState.chapters, key = { it.id }) { chapter ->
-                        ChapterRow(
-                            chapter = chapter,
-                            isCurrent = chapter.chapterIndex == book.currentChapterIndex,
-                            onClick = { onOpenPlayer(book.id, chapter.chapterIndex) },
-                            onPreviewTextClick = { previewChapter = chapter },
-                            onCacheClick = { viewModel.cacheChapter(chapter.id) },
-                        )
-                        HorizontalDivider()
+                    if (selectedTab == 0) {
+                        items(items = uiState.chapters, key = { it.id }) { chapter ->
+                            ChapterRow(
+                                chapter = chapter,
+                                isCurrent = chapter.chapterIndex == book.currentChapterIndex,
+                                onClick = { onOpenPlayer(book.id, chapter.chapterIndex, null) },
+                                onPreviewTextClick = { previewChapter = chapter },
+                                onCacheClick = { viewModel.cacheChapter(chapter.id) },
+                            )
+                            HorizontalDivider()
+                        }
+                    } else if (uiState.bookmarks.isEmpty()) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 32.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "No bookmarks yet. Save moments while listening in the player.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else {
+                        val chaptersById = uiState.chapters.associateBy { it.id }
+                        items(items = uiState.bookmarks, key = { it.id }) { bookmark ->
+                            val chapterTitle = chaptersById[bookmark.chapterId]?.title
+                                ?: "Chapter ${bookmark.chapterIndex + 1}"
+                            BookmarkRow(
+                                bookmark = bookmark,
+                                chapterTitle = chapterTitle,
+                                onClick = {
+                                    onOpenPlayer(book.id, bookmark.chapterIndex, bookmark.positionMs)
+                                },
+                                onDeleteClick = { viewModel.deleteBookmark(bookmark.id) },
+                            )
+                            HorizontalDivider()
+                        }
                     }
                 }
             }
@@ -425,6 +470,52 @@ private fun ChapterRow(
                         )
                     }
                 }
+            }
+        },
+    )
+}
+
+@Composable
+private fun BookmarkRow(
+    bookmark: BookmarkEntity,
+    chapterTitle: String,
+    onClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+) {
+    ListItem(
+        modifier = Modifier.clickable(onClick = onClick),
+        leadingContent = {
+            Icon(
+                imageVector = Icons.Filled.Bookmark,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        },
+        headlineContent = {
+            Text(
+                text = bookmark.note.ifBlank { chapterTitle },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        supportingContent = {
+            Text(
+                text = if (bookmark.note.isNotBlank()) {
+                    "$chapterTitle • ${formatPlaybackTime(bookmark.positionMs)}"
+                } else {
+                    formatPlaybackTime(bookmark.positionMs)
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        trailingContent = {
+            IconButton(onClick = onDeleteClick) {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = "Delete bookmark",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         },
     )

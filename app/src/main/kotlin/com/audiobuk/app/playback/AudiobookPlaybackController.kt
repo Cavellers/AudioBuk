@@ -38,6 +38,7 @@ class AudiobookPlaybackController(
     private val libraryRepository: LibraryRepository,
     private val chapterCacheScheduler: ChapterCacheScheduler,
     private val voiceModelManager: VoiceModelManager,
+    private val shouldStopAfterChapter: () -> Boolean = { false },
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -256,6 +257,12 @@ class AudiobookPlaybackController(
     private fun handleChapterFinished() {
         val state = _playbackState.value
         val bookId = state.bookId ?: return
+        if (shouldStopAfterChapter()) {
+            mediaController?.pause()
+            _playbackState.update { it.copy(isPlaying = false) }
+            persistCurrentPosition()
+            return
+        }
         if (state.hasNextChapter) {
             scope.launch {
                 val startedNext = openBookChapter(
