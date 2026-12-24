@@ -1,14 +1,20 @@
 package com.audiobuk.app.data.parser
 
 object BookTextCleaner {
+    const val SCENE_BREAK_MARKER = "[SCENE_BREAK]"
+
     private val pageNumberLineRegex = Regex(
         pattern = """^\s*(?:[-–—•|]?\s*\d{1,5}\s*[-–—•|]?|page\s+\d{1,5}(?:\s+of\s+\d{1,5})?)\s*$""",
         option = RegexOption.IGNORE_CASE,
     )
+    private val sceneDividerLineRegex = Regex("""^\s*(?:[*•~#—–_-]\s*){3,}$""")
     private val hyphenBreakRegex = Regex("""(\p{L}+)-\s*\n\s*(\p{L}+)""")
     private val multipleBlankLinesRegex = Regex("""\n{3,}""")
     private val inlineWhitespaceRegex = Regex("""[ \t\u00A0]+""")
     private val digitsRegex = Regex("""\d+""")
+    private val gluedEmDashRegex = Regex("""(\S)[—–](\S)""")
+    private val doubleHyphenRegex = Regex("""(\S)\s*--\s*(\S)""")
+    private val terminalSentenceRegex = Regex("""[.!?:…]["”’)\]]*$""")
 
     fun stripRepeatedHeadersAndFooters(pages: List<String>): List<String> {
         if (pages.size < 4) {
@@ -51,6 +57,37 @@ object BookTextCleaner {
         }
     }
 
+    fun joinPagesPreservingSentences(pages: List<String>): String {
+        val nonBlankPages = pages.map { it.trim() }.filter { it.isNotEmpty() }
+        if (nonBlankPages.isEmpty()) return ""
+
+        val combined = StringBuilder(nonBlankPages.first())
+        for (i in 1 until nonBlankPages.size) {
+            val nextPage = nonBlankPages[i]
+            val prevText = combined.toString().trimEnd()
+            val lastChar = prevText.lastOrNull()
+            val firstNextChar = nextPage.firstOrNull()
+
+            when {
+                lastChar == '-' && firstNextChar != null && firstNextChar.isLowerCase() -> {
+                    combined.setLength(prevText.length - 1)
+                    combined.append(nextPage)
+                }
+
+                !terminalSentenceRegex.containsMatchIn(prevText) -> {
+                    combined.setLength(prevText.length)
+                    combined.append(' ').append(nextPage)
+                }
+
+                else -> {
+                    combined.setLength(prevText.length)
+                    combined.append("\n\n").append(nextPage)
+                }
+            }
+        }
+        return combined.toString()
+    }
+
     fun cleanForNarration(rawText: String): String {
         if (rawText.isBlank()) return ""
 
@@ -75,22 +112,35 @@ object BookTextCleaner {
         val paragraphs = mutableListOf<String>()
         val currentParagraph = StringBuilder()
 
-        for (rawLine in text.lines()) {
-            val line = inlineWhitespaceRegex.replace(rawLine, " ").trim()
-            if (line.isEmpty()) {
-                if (currentParagraph.isNotEmpty()) {
-                    paragraphs.add(currentParagraph.toString())
-                    currentParagraph.clear()
-                }
-            } else {
-                if (currentParagraph.isNotEmpty()) {
-                    currentParagraph.append(' ')
-                }
-                currentParagraph.append(line)
+        fun flushParagraph() {
+            if (currentParagraph.isNotEmpty()) {
+                paragraphs.add(normalizeNarrationPunctuation(currentParagraph.toString()))
+                currentParagraph.clear()
             }
         }
-        if (currentParagraph.isNotEmpty()) {
-            paragraphs.add(currentParagraph.toString())
+
+        for (rawLine in text.lines()) {
+            val line = inlineWhitespaceRegex.replace(rawLine, " ").trim()
+            when {
+                line.isEmpty() -> flushParagraph()
+                sceneDividerLineRegex.matches(line) -> {
+                    flushParagraph()
+                    if (paragraphs.isNotEmpty() && paragraphs.last() != SCENE_BREAK_MARKER) {
+                        paragraphs.add(SCENE_BREAK_MARKER)
+                    }
+                }
+                else -> {
+                    if (currentParagraph.isNotEmpty()) {
+                        currentParagraph.append(' ')
+                    }
+                    currentParagraph.append(line)
+                }
+            }
+        }
+        flushParagraph()
+
+        while (paragraphs.isNotEmpty() && paragraphs.last() == SCENE_BREAK_MARKER) {
+            paragraphs.removeAt(paragraphs.lastIndex)
         }
 
         return multipleBlankLinesRegex
@@ -102,6 +152,12 @@ object BookTextCleaner {
         if (text.isBlank()) return 0L
         val wordCount = text.trim().split(Regex("""\s+""")).count { it.isNotBlank() }
         return ((wordCount.toDouble() / wordsPerMinute.toDouble()) * 60_000.0).toLong()
+    }
+
+    private fun normalizeNarrationPunctuation(paragraph: String): String {
+        var result = doubleHyphenRegex.replace(paragraph, "$1, $2")
+        result = gluedEmDashRegex.replace(result, "$1 — $2")
+        return inlineWhitespaceRegex.replace(result, " ").trim()
     }
 
     private fun removeStandalonePageNumbers(text: String): String =

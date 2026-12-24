@@ -47,7 +47,9 @@ object ChapterSplitter {
 
         val firstStart = outline.first().startPageIndex
         if (firstStart > 0) {
-            val frontText = BookTextCleaner.cleanForNarration(pages.subList(0, firstStart).joinToString("\n\n"))
+            val frontText = BookTextCleaner.cleanForNarration(
+                BookTextCleaner.joinPagesPreservingSentences(pages.subList(0, firstStart))
+            )
             if (frontText.length >= MIN_CHAPTER_CHARACTERS) {
                 chapters.add(ParsedChapter(title = "Opening", textContent = frontText))
             }
@@ -58,7 +60,7 @@ object ChapterSplitter {
             val endExclusive = if (i + 1 < outline.size) outline[i + 1].startPageIndex else pages.size
             if (endExclusive <= entry.startPageIndex) continue
 
-            val raw = pages.subList(entry.startPageIndex, endExclusive).joinToString("\n\n")
+            val raw = BookTextCleaner.joinPagesPreservingSentences(pages.subList(entry.startPageIndex, endExclusive))
             val cleaned = BookTextCleaner.cleanForNarration(raw)
             if (cleaned.length >= MIN_CHAPTER_CHARACTERS) {
                 chapters.add(
@@ -73,9 +75,7 @@ object ChapterSplitter {
     }
 
     private fun splitByDetectedHeadings(pages: List<String>): List<ParsedChapter> {
-        val fullLines = pages.flatMap { page ->
-            page.replace("\r\n", "\n").replace("\r", "\n").lines() + ""
-        }
+        val fullLines = BookTextCleaner.joinPagesPreservingSentences(pages).lines()
 
         val sections = mutableListOf<Pair<String, StringBuilder>>()
         var currentTitle: String? = null
@@ -115,7 +115,7 @@ object ChapterSplitter {
         fallbackTitle: String,
     ): List<ParsedChapter> {
         if (pages.size <= DEFAULT_PAGES_PER_SECTION) {
-            val cleaned = BookTextCleaner.cleanForNarration(pages.joinToString("\n\n"))
+            val cleaned = BookTextCleaner.cleanForNarration(BookTextCleaner.joinPagesPreservingSentences(pages))
             return if (cleaned.isNotBlank()) {
                 listOf(ParsedChapter(title = fallbackTitle, textContent = cleaned))
             } else {
@@ -128,7 +128,9 @@ object ChapterSplitter {
         var start = 0
         while (start < pages.size) {
             val end = minOf(start + DEFAULT_PAGES_PER_SECTION, pages.size)
-            val cleaned = BookTextCleaner.cleanForNarration(pages.subList(start, end).joinToString("\n\n"))
+            val cleaned = BookTextCleaner.cleanForNarration(
+                BookTextCleaner.joinPagesPreservingSentences(pages.subList(start, end))
+            )
             if (cleaned.isNotBlank()) {
                 chapters.add(
                     ParsedChapter(

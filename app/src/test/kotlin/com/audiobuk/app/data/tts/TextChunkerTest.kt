@@ -1,23 +1,36 @@
 package com.audiobuk.app.data.tts
 
+import com.audiobuk.app.data.parser.BookTextCleaner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TextChunkerTest {
     @Test
-    fun prependsChapterTitleAndPreservesParagraphBreaks() {
+    fun prependsChapterTitleAndGroupsShortDialogueSmoothly() {
         val chunks = TextChunker.chunkChapter(
             chapterTitle = "Chapter 1",
-            textContent = "First paragraph sentence one. Sentence two.\n\nSecond paragraph begins here.",
-            maxChars = 100,
+            textContent = "\"Come here,\" she said.\n\n\"Why?\" he asked.",
+            maxChars = 200,
         )
 
-        assertEquals(3, chunks.size)
+        assertEquals(2, chunks.size)
         assertEquals("Chapter 1", chunks[0].text)
         assertTrue(chunks[0].pauseAfterMs > chunks[1].pauseAfterMs)
-        assertEquals("First paragraph sentence one. Sentence two.", chunks[1].text)
-        assertEquals("Second paragraph begins here.", chunks[2].text)
+        assertEquals("\"Come here,\" she said. \"Why?\" he asked.", chunks[1].text)
+    }
+
+    @Test
+    fun attachesSceneBreakPauseWithoutEmittingMarkerText() {
+        val chunks = TextChunker.chunkChapter(
+            chapterTitle = "",
+            textContent = "The desert fell silent.\n\n${BookTextCleaner.SCENE_BREAK_MARKER}\n\nDawn broke over the ridge.",
+        )
+
+        assertEquals(2, chunks.size)
+        assertEquals("The desert fell silent.", chunks[0].text)
+        assertTrue(chunks[0].pauseAfterMs >= 800L)
+        assertEquals("Dawn broke over the ridge.", chunks[1].text)
     }
 
     @Test
@@ -44,8 +57,7 @@ class TextChunkerTest {
             textContent = "Prologue\n\nRain drummed softly on the slate roof.",
         )
 
-        assertEquals(2, chunks.size)
-        assertEquals("Prologue", chunks[0].text)
-        assertEquals("Rain drummed softly on the slate roof.", chunks[1].text)
+        assertEquals(1, chunks.size)
+        assertEquals("Prologue Rain drummed softly on the slate roof.", chunks[0].text)
     }
 }
