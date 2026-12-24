@@ -39,7 +39,7 @@ class ChapterCacheWorker(
         val book = repository.getBook(bookId) ?: return Result.failure()
         val chaptersToSynthesize = resolveTargetChapters(
             bookId = bookId,
-            voiceId = activeVoice.spec.id,
+            voiceId = activeVoice.profile.id,
             currentChapterIndex = book.currentChapterIndex,
             specificChapterId = specificChapterId,
             allChapters = repository.getChapters(bookId),
@@ -81,7 +81,7 @@ class ChapterCacheWorker(
                     chapterId = chapter.id,
                     chapterTitle = chapter.title,
                     textContent = chapter.textContent,
-                    voiceId = activeVoice.spec.id,
+                    voiceId = activeVoice.profile.id,
                 ) { completed, total ->
                     val pct = if (total > 0) ((completed * 100) / total).coerceIn(0, 100) else 0
                     runCatching {

@@ -19,9 +19,9 @@ import java.security.MessageDigest
 
 sealed interface VoiceDownloadState {
     data object Idle : VoiceDownloadState
-    data class Downloading(val modelId: String, val progress: Float) : VoiceDownloadState
-    data class Extracting(val modelId: String) : VoiceDownloadState
-    data class Failed(val modelId: String, val message: String) : VoiceDownloadState
+    data class Downloading(val packId: String, val progress: Float) : VoiceDownloadState
+    data class Extracting(val packId: String) : VoiceDownloadState
+    data class Failed(val packId: String, val message: String) : VoiceDownloadState
 }
 
 class VoiceModelManager(
@@ -31,47 +31,63 @@ class VoiceModelManager(
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val modelsRootDir = File(appContext.filesDir, "tts_models")
 
-    private val _selectedModelId = MutableStateFlow(loadSelectedModelId())
-    val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
+    private val _selectedVoiceId = MutableStateFlow(loadSelectedVoiceId())
+    val selectedVoiceId: StateFlow<String> = _selectedVoiceId.asStateFlow()
 
-    private val _installedModelIds = MutableStateFlow(scanInstalledModelIds())
-    val installedModelIds: StateFlow<Set<String>> = _installedModelIds.asStateFlow()
+    private val _installedPackIds = MutableStateFlow(scanInstalledPackIds())
+    val installedPackIds: StateFlow<Set<String>> = _installedPackIds.asStateFlow()
 
     private val _downloadState = MutableStateFlow<VoiceDownloadState>(VoiceDownloadState.Idle)
     val downloadState: StateFlow<VoiceDownloadState> = _downloadState.asStateFlow()
 
-    fun selectModel(modelId: String) {
-        if (VoiceModelCatalog.findById(modelId) == null) return
-        prefs.edit().putString(KEY_SELECTED_MODEL, modelId).apply()
-        _selectedModelId.value = modelId
+    fun installedVoices(): List<VoiceProfile> {
+        val packs = _installedPackIds.value
+        return VoiceModelCatalog.allVoices.filter { it.packId in packs }
+    }
+
+    fun selectVoice(voiceId: String) {
+        val profile = VoiceModelCatalog.findVoiceById(voiceId) ?: return
+        if (resolveInstalledVoice(profile.id) == null) return
+        prefs.edit().putString(KEY_SELECTED_VOICE, profile.id).apply()
+        _selectedVoiceId.value = profile.id
     }
 
     fun getActiveInstalledVoice(): InstalledVoiceFiles? {
-        val selected = resolveInstalledVoice(_selectedModelId.value)
+        val selected = resolveInstalledVoice(_selectedVoiceId.value)
         if (selected != null) return selected
-        return VoiceModelCatalog.models.firstNotNullOfOrNull { resolveInstalledVoice(it.id) }
+        return VoiceModelCatalog.allVoices.firstNotNullOfOrNull { resolveInstalledVoice(it.id) }
     }
 
-    fun resolveInstalledVoice(modelId: String): InstalledVoiceFiles? {
-        val spec = VoiceModelCatalog.findById(modelId) ?: return null
-        val dir = File(modelsRootDir, modelId)
+    fun resolveInstalledVoice(voiceId: String): InstalledVoiceFiles? {
+        val profile = VoiceModelCatalog.findVoiceById(voiceId) ?: return null
+        val pack = VoiceModelCatalog.findPackById(profile.packId) ?: return null
+        val dir = File(modelsRootDir, pack.id)
         if (!dir.isDirectory) return null
 
         val onnxFile = findFileRecursive(dir) { it.isFile && it.name.endsWith(".onnx") } ?: return null
         val tokensFile = findFileRecursive(dir) { it.isFile && it.name == "tokens.txt" } ?: return null
         val espeakDir = findFileRecursive(dir) { it.isDirectory && it.name == "espeak-ng-data" } ?: return null
 
+        val voicesPath = if (pack.engineType == VoiceEngineType.KOKORO) {
+            val voicesBin = findFileRecursive(dir) { it.isFile && it.name == "voices.bin" } ?: return null
+            voicesBin.absolutePath
+        } else {
+            ""
+        }
+
         return InstalledVoiceFiles(
-            spec = spec,
+            profile = profile,
+            pack = pack,
             modelPath = onnxFile.absolutePath,
             tokensPath = tokensFile.absolutePath,
             dataDirPath = espeakDir.absolutePath,
+            voicesPath = voicesPath,
         )
     }
 
-    suspend fun downloadModel(modelId: String): Result<InstalledVoiceFiles> = withContext(Dispatchers.IO) {
-        val spec = VoiceModelCatalog.findById(modelId)
-            ?: return@withContext Result.failure(IllegalArgumentException("Unknown voice model: $modelId"))
+    suspend fun downloadPack(packId: String): Result<VoicePackSpec> = withContext(Dispatchers.IO) {
+        val pack = VoiceModelCatalog.findPackById(packId)
+            ?: return@withContext Result.failure(IllegalArgumentException("Unknown voice pack: $packId"))
 
         if (_downloadState.value is VoiceDownloadState.Downloading ||
             _downloadState.value is VoiceDownloadState.Extracting
@@ -79,25 +95,25 @@ class VoiceModelManager(
             return@withContext Result.failure(IllegalStateException("Another voice download is already in progress."))
         }
 
-        val tempArchive = File(appContext.cacheDir, "${spec.id}.tar.bz2.part")
-        val stagingDir = File(modelsRootDir, "${spec.id}.staging")
-        val targetDir = File(modelsRootDir, spec.id)
+        val tempArchive = File(appContext.cacheDir, "${pack.id}.tar.bz2.part")
+        val stagingDir = File(modelsRootDir, "${pack.id}.staging")
+        val targetDir = File(modelsRootDir, pack.id)
 
         try {
             modelsRootDir.mkdirs()
             tempArchive.delete()
             stagingDir.deleteRecursively()
 
-            _downloadState.value = VoiceDownloadState.Downloading(spec.id, 0f)
-            val actualSha256 = downloadArchive(spec.archiveUrl, tempArchive) { progress ->
-                _downloadState.value = VoiceDownloadState.Downloading(spec.id, progress)
+            _downloadState.value = VoiceDownloadState.Downloading(pack.id, 0f)
+            val actualSha256 = downloadArchive(pack.archiveUrl, tempArchive) { progress ->
+                _downloadState.value = VoiceDownloadState.Downloading(pack.id, progress)
             }
-            if (!actualSha256.equals(spec.sha256, ignoreCase = true)) {
+            if (!actualSha256.equals(pack.sha256, ignoreCase = true)) {
                 throw SecurityException("Voice archive checksum verification failed.")
             }
 
             ensureActive()
-            _downloadState.value = VoiceDownloadState.Extracting(spec.id)
+            _downloadState.value = VoiceDownloadState.Extracting(pack.id)
             stagingDir.mkdirs()
             extractTarBz2(tempArchive, stagingDir)
 
@@ -107,30 +123,36 @@ class VoiceModelManager(
                 stagingDir.deleteRecursively()
             }
 
-            val installed = resolveInstalledVoice(spec.id)
-                ?: throw IllegalStateException("Voice archive extracted without required model files.")
+            val firstVoice = pack.voices.first()
+            if (resolveInstalledVoice(firstVoice.id) == null) {
+                throw IllegalStateException("Voice archive extracted without required model files.")
+            }
 
-            _installedModelIds.value = scanInstalledModelIds()
-            selectModel(spec.id)
+            _installedPackIds.value = scanInstalledPackIds()
+            selectVoice(firstVoice.id)
             _downloadState.value = VoiceDownloadState.Idle
-            Result.success(installed)
+            Result.success(pack)
         } catch (e: Exception) {
             stagingDir.deleteRecursively()
             val message = e.message ?: "Voice download failed"
-            _downloadState.value = VoiceDownloadState.Failed(spec.id, message)
+            _downloadState.value = VoiceDownloadState.Failed(pack.id, message)
             Result.failure(e)
         } finally {
             tempArchive.delete()
         }
     }
 
-    suspend fun deleteModel(modelId: String) = withContext(Dispatchers.IO) {
-        File(modelsRootDir, modelId).deleteRecursively()
-        val updated = scanInstalledModelIds()
-        _installedModelIds.value = updated
-        if (_selectedModelId.value == modelId) {
-            val fallback = updated.firstOrNull() ?: VoiceModelCatalog.defaultModel.id
-            selectModel(fallback)
+    suspend fun deletePack(packId: String) = withContext(Dispatchers.IO) {
+        File(modelsRootDir, packId).deleteRecursively()
+        val updated = scanInstalledPackIds()
+        _installedPackIds.value = updated
+
+        val currentProfile = VoiceModelCatalog.findVoiceById(_selectedVoiceId.value)
+        if (currentProfile == null || currentProfile.packId == packId) {
+            val fallbackVoice = VoiceModelCatalog.allVoices.firstOrNull { it.packId in updated }
+            val nextId = fallbackVoice?.id ?: VoiceModelCatalog.defaultVoice.id
+            prefs.edit().putString(KEY_SELECTED_VOICE, nextId).apply()
+            _selectedVoiceId.value = nextId
         }
     }
 
@@ -140,13 +162,20 @@ class VoiceModelManager(
         }
     }
 
-    private fun loadSelectedModelId(): String =
-        prefs.getString(KEY_SELECTED_MODEL, VoiceModelCatalog.defaultModel.id)
-            ?: VoiceModelCatalog.defaultModel.id
+    private fun loadSelectedVoiceId(): String {
+        val stored = prefs.getString(KEY_SELECTED_VOICE, null)
+        if (!stored.isNullOrBlank() && VoiceModelCatalog.findVoiceById(stored) != null) {
+            return stored
+        }
+        return VoiceModelCatalog.defaultVoice.id
+    }
 
-    private fun scanInstalledModelIds(): Set<String> =
-        VoiceModelCatalog.models
-            .filter { resolveInstalledVoice(it.id) != null }
+    private fun scanInstalledPackIds(): Set<String> =
+        VoiceModelCatalog.packs
+            .filter { pack ->
+                val firstVoice = pack.voices.firstOrNull() ?: return@filter false
+                resolveInstalledVoice(firstVoice.id) != null
+            }
             .map { it.id }
             .toSet()
 
@@ -281,8 +310,8 @@ class VoiceModelManager(
 
     companion object {
         private const val PREFS_NAME = "audiobuk_prefs"
-        private const val KEY_SELECTED_MODEL = "selected_voice_model_id"
+        private const val KEY_SELECTED_VOICE = "selected_voice_model_id"
         private const val MAX_ARCHIVE_ENTRIES = 5_000
-        private const val MAX_EXTRACTED_BYTES = 250L * 1024L * 1024L
+        private const val MAX_EXTRACTED_BYTES = 350L * 1024L * 1024L
     }
 }

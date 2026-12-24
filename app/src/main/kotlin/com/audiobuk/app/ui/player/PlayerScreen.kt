@@ -487,37 +487,43 @@ fun PlayerScreen(
                         modifier = Modifier.padding(vertical = 12.dp),
                     )
                 } else {
-                    uiState.installedVoices.forEach { voice ->
-                        val isSelected = voice.id == uiState.activeVoiceId
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                if (!isSelected) {
-                                    viewModel.switchVoice(voice.id)
-                                }
-                                showVoiceSheet = false
-                            },
-                            headlineContent = {
-                                Text(
-                                    text = "${voice.displayName} • ${voice.languageLabel}",
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                )
-                            },
-                            supportingContent = { Text(voice.description) },
-                            trailingContent = {
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = "Active voice",
-                                        tint = MaterialTheme.colorScheme.primary,
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(340.dp),
+                    ) {
+                        items(items = uiState.installedVoices, key = { it.id }) { voice ->
+                            val isSelected = voice.id == uiState.activeVoiceId
+                            ListItem(
+                                modifier = Modifier.clickable {
+                                    if (!isSelected) {
+                                        viewModel.switchVoice(voice.id)
+                                    }
+                                    showVoiceSheet = false
+                                },
+                                headlineContent = {
+                                    Text(
+                                        text = "${voice.displayName} • ${voice.languageLabel}",
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
                                     )
-                                }
-                            },
-                        )
-                        HorizontalDivider()
+                                },
+                                supportingContent = { Text(voice.description) },
+                                trailingContent = {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = "Active voice",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                },
+                            )
+                            HorizontalDivider()
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))

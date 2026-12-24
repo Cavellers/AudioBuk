@@ -22,7 +22,7 @@ class ChapterCacheScheduler(
     private val cacheRootDir = File(appContext.filesDir, "audio_cache")
 
     suspend fun enqueueChapter(bookId: Long, chapterId: Long, voiceId: String? = null) {
-        val resolvedVoiceId = voiceId ?: voiceModelManager.getActiveInstalledVoice()?.spec?.id ?: return
+        val resolvedVoiceId = voiceId ?: voiceModelManager.getActiveInstalledVoice()?.profile?.id ?: return
         libraryRepository.updateChapterCacheStatus(
             chapterId = chapterId,
             status = ChapterCacheStatus.QUEUED,
@@ -49,7 +49,7 @@ class ChapterCacheScheduler(
     }
 
     suspend fun enqueueBook(bookId: Long, voiceId: String? = null) {
-        val resolvedVoiceId = voiceId ?: voiceModelManager.getActiveInstalledVoice()?.spec?.id ?: return
+        val resolvedVoiceId = voiceId ?: voiceModelManager.getActiveInstalledVoice()?.profile?.id ?: return
         val chapters = libraryRepository.getChapters(bookId)
         val pending = chapters.filter { chapter ->
             val expectedChunks = TextChunker.chunkChapter(chapter.title, chapter.textContent).size
