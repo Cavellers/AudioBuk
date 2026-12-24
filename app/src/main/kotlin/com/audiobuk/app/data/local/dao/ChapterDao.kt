@@ -1,0 +1,44 @@
+package com.audiobuk.app.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.audiobuk.app.data.local.entity.ChapterEntity
+import com.audiobuk.app.data.model.ChapterCacheStatus
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ChapterDao {
+    @Query("SELECT * FROM chapters WHERE bookId = :bookId ORDER BY chapterIndex ASC")
+    fun observeChaptersForBook(bookId: Long): Flow<List<ChapterEntity>>
+
+    @Query("SELECT * FROM chapters WHERE bookId = :bookId ORDER BY chapterIndex ASC")
+    suspend fun getChaptersForBook(bookId: Long): List<ChapterEntity>
+
+    @Query("SELECT * FROM chapters WHERE id = :chapterId")
+    suspend fun getChapterById(chapterId: Long): ChapterEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertChapters(chapters: List<ChapterEntity>)
+
+    @Query(
+        "UPDATE chapters SET cacheStatus = :status, audioFilePath = :audioFilePath, durationMs = :durationMs, cacheError = :error WHERE id = :chapterId"
+    )
+    suspend fun updateCacheState(
+        chapterId: Long,
+        status: ChapterCacheStatus,
+        audioFilePath: String?,
+        durationMs: Long,
+        error: String?,
+    )
+
+    @Query(
+        "UPDATE chapters SET cacheStatus = :status, cacheError = :error WHERE id = :chapterId"
+    )
+    suspend fun updateCacheStatus(
+        chapterId: Long,
+        status: ChapterCacheStatus,
+        error: String? = null,
+    )
+}

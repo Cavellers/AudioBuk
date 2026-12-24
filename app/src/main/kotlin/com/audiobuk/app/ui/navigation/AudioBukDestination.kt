@@ -1,0 +1,16 @@
+package com.audiobuk.app.ui.navigation
+
+import androidx.navigation3.runtime.NavKey
+import kotlinx.serialization.Serializable
+
+@Serializable
+data object LibraryDestination : NavKey
+
+@Serializable
+data class BookDetailDestination(val bookId: Long) : NavKey
+
+@Serializable
+data class PlayerDestination(val bookId: Long) : NavKey
+
+@Serializable
+data object SettingsDestination : NavKey
