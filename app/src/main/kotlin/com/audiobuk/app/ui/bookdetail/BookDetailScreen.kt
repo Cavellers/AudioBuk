@@ -20,18 +20,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +66,7 @@ fun BookDetailScreen(
     viewModel: BookDetailViewModel,
     onBack: () -> Unit,
     onOpenPlayer: (Long) -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -128,6 +131,8 @@ fun BookDetailScreen(
 
             else -> {
                 val cachedCount = uiState.chapters.count { it.cacheStatus == ChapterCacheStatus.CACHED }
+                val allCached = uiState.chapters.isNotEmpty() && cachedCount == uiState.chapters.size
+
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
@@ -177,16 +182,48 @@ fun BookDetailScreen(
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(16.dp))
-                                Button(
-                                    onClick = { onOpenPlayer(book.id) },
+                                Row(
                                     modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.PlayArrow,
-                                        contentDescription = null,
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Open Player")
+                                    Button(
+                                        onClick = { onOpenPlayer(book.id) },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = null,
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Listen")
+                                    }
+
+                                    if (uiState.isCachingActive) {
+                                        FilledTonalButton(
+                                            onClick = { viewModel.cancelCaching() },
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = null,
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Stop")
+                                        }
+                                    } else {
+                                        FilledTonalButton(
+                                            onClick = { viewModel.cacheAllChapters() },
+                                            enabled = !allCached,
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Download,
+                                                contentDescription = null,
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(if (allCached) "All Cached" else "Cache All")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -206,12 +243,38 @@ fun BookDetailScreen(
                             isCurrent = chapter.chapterIndex == book.currentChapterIndex,
                             onClick = { onOpenPlayer(book.id) },
                             onPreviewTextClick = { previewChapter = chapter },
+                            onCacheClick = { viewModel.cacheChapter(chapter.id) },
                         )
                         HorizontalDivider()
                     }
                 }
             }
         }
+    }
+
+    if (uiState.showVoiceRequiredDialog) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissVoiceRequiredDialog() },
+            title = { Text("Offline voice required") },
+            text = {
+                Text("Download a free offline neural voice in Settings before caching chapter audio.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.dismissVoiceRequiredDialog()
+                        onOpenSettings()
+                    },
+                ) {
+                    Text("Open Settings")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissVoiceRequiredDialog() }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     if (showDeleteDialog) {
@@ -279,6 +342,7 @@ private fun ChapterRow(
     isCurrent: Boolean,
     onClick: () -> Unit,
     onPreviewTextClick: () -> Unit,
+    onCacheClick: () -> Unit,
 ) {
     val estimatedDurationMs = remember(chapter.id, chapter.textContent.length) {
         BookTextCleaner.estimateReadingDurationMs(chapter.textContent)
@@ -309,7 +373,13 @@ private fun ChapterRow(
             Text(
                 text = statusLabel,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (chapter.cacheStatus == ChapterCacheStatus.FAILED) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         },
         trailingContent = {
@@ -326,24 +396,34 @@ private fun ChapterRow(
                         imageVector = Icons.Filled.CheckCircle,
                         contentDescription = "Cached",
                         tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.padding(horizontal = 12.dp),
                     )
-                    ChapterCacheStatus.QUEUED,
-                    ChapterCacheStatus.GENERATING,
-                    -> Icon(
+                    ChapterCacheStatus.QUEUED -> Icon(
                         imageVector = Icons.Filled.HourglassTop,
-                        contentDescription = "In progress",
+                        contentDescription = "Queued",
                         tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 12.dp),
                     )
-                    ChapterCacheStatus.FAILED -> Icon(
-                        imageVector = Icons.Filled.ErrorOutline,
-                        contentDescription = "Failed",
-                        tint = MaterialTheme.colorScheme.error,
+                    ChapterCacheStatus.GENERATING -> CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .size(22.dp),
+                        strokeWidth = 2.5.dp,
                     )
-                    ChapterCacheStatus.NOT_CACHED -> Icon(
-                        imageVector = Icons.Filled.CloudOff,
-                        contentDescription = "Not cached",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    ChapterCacheStatus.FAILED -> IconButton(onClick = onCacheClick) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Retry chapter synthesis",
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    ChapterCacheStatus.NOT_CACHED -> IconButton(onClick = onCacheClick) {
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = "Cache chapter audio",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         },

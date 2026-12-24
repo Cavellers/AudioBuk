@@ -5,8 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.audiobuk.app.data.local.entity.BookEntity
 import com.audiobuk.app.data.local.entity.BookmarkEntity
 import com.audiobuk.app.data.local.entity.ChapterEntity
+import com.audiobuk.app.data.model.ChapterCacheStatus
 import com.audiobuk.app.data.repository.BookImportManager
 import com.audiobuk.app.data.repository.LibraryRepository
+import com.audiobuk.app.data.tts.ChapterCacheScheduler
+import com.audiobuk.app.data.tts.VoiceModelManager
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -17,25 +21,40 @@ data class BookDetailUiState(
     val book: BookEntity? = null,
     val chapters: List<ChapterEntity> = emptyList(),
     val bookmarks: List<BookmarkEntity> = emptyList(),
+    val hasInstalledVoice: Boolean = false,
     val isLoading: Boolean = true,
-)
+    val showVoiceRequiredDialog: Boolean = false,
+) {
+    val isCachingActive: Boolean
+        get() = chapters.any {
+            it.cacheStatus == ChapterCacheStatus.QUEUED || it.cacheStatus == ChapterCacheStatus.GENERATING
+        }
+}
 
 class BookDetailViewModel(
     private val bookId: Long,
     libraryRepository: LibraryRepository,
     private val bookImportManager: BookImportManager,
+    private val voiceModelManager: VoiceModelManager,
+    private val chapterCacheScheduler: ChapterCacheScheduler,
 ) : ViewModel() {
+    private val showVoiceRequiredDialog = MutableStateFlow(false)
+
     val uiState: StateFlow<BookDetailUiState> =
         combine(
             libraryRepository.observeBook(bookId),
             libraryRepository.observeChapters(bookId),
             libraryRepository.observeBookmarks(bookId),
-        ) { book, chapters, bookmarks ->
+            voiceModelManager.installedModelIds,
+            showVoiceRequiredDialog,
+        ) { book, chapters, bookmarks, installedVoices, showVoiceDialog ->
             BookDetailUiState(
                 book = book,
                 chapters = chapters,
                 bookmarks = bookmarks,
+                hasInstalledVoice = installedVoices.isNotEmpty(),
                 isLoading = false,
+                showVoiceRequiredDialog = showVoiceDialog,
             )
         }.stateIn(
             scope = viewModelScope,
@@ -43,8 +62,39 @@ class BookDetailViewModel(
             initialValue = BookDetailUiState(),
         )
 
+    fun cacheAllChapters() {
+        if (voiceModelManager.getActiveInstalledVoice() == null) {
+            showVoiceRequiredDialog.value = true
+            return
+        }
+        viewModelScope.launch {
+            chapterCacheScheduler.enqueueBook(bookId)
+        }
+    }
+
+    fun cacheChapter(chapterId: Long) {
+        if (voiceModelManager.getActiveInstalledVoice() == null) {
+            showVoiceRequiredDialog.value = true
+            return
+        }
+        viewModelScope.launch {
+            chapterCacheScheduler.enqueueChapter(bookId, chapterId)
+        }
+    }
+
+    fun cancelCaching() {
+        viewModelScope.launch {
+            chapterCacheScheduler.cancelBookCaching(bookId)
+        }
+    }
+
+    fun dismissVoiceRequiredDialog() {
+        showVoiceRequiredDialog.value = false
+    }
+
     fun deleteBook(onDeleted: () -> Unit) {
         viewModelScope.launch {
+            chapterCacheScheduler.cancelBookCaching(bookId)
             bookImportManager.deleteBook(bookId)
             onDeleted()
         }
