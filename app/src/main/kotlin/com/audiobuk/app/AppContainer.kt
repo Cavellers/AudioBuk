@@ -36,7 +36,8 @@ class AppContainer(context: Context) {
     val playbackController: AudiobookPlaybackController = AudiobookPlaybackController(
         context = appContext,
         libraryRepository = libraryRepository,
-        chapterCacheScheduler = chapterCacheScheduler,
+        chapterSynthesizer = chapterSynthesizer,
+        chunkStore = chapterChunkStore,
         voiceModelManager = voiceModelManager,
         shouldStopAfterChapter = { sleepTimerManager.consumeEndOfChapterStop() },
     )

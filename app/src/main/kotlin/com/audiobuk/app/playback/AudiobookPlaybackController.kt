@@ -15,8 +15,14 @@ import com.audiobuk.app.data.local.entity.BookEntity
 import com.audiobuk.app.data.local.entity.ChapterEntity
 import com.audiobuk.app.data.model.ChapterCacheStatus
 import com.audiobuk.app.data.repository.LibraryRepository
-import com.audiobuk.app.data.tts.ChapterCacheScheduler
+import com.audiobuk.app.data.tts.ChapterChunkStore
+import com.audiobuk.app.data.tts.ChapterSynthesizer
+import com.audiobuk.app.data.tts.ChapterTimeline
+import com.audiobuk.app.data.tts.InstalledVoiceFiles
+import com.audiobuk.app.data.tts.NarrationChunk
+import com.audiobuk.app.data.tts.TextChunker
 import com.audiobuk.app.data.tts.VoiceModelManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,7 +42,8 @@ import kotlin.coroutines.resumeWithException
 class AudiobookPlaybackController(
     context: Context,
     private val libraryRepository: LibraryRepository,
-    private val chapterCacheScheduler: ChapterCacheScheduler,
+    private val chapterSynthesizer: ChapterSynthesizer,
+    private val chunkStore: ChapterChunkStore,
     private val voiceModelManager: VoiceModelManager,
     private val shouldStopAfterChapter: () -> Boolean = { false },
 ) {
@@ -45,10 +52,35 @@ class AudiobookPlaybackController(
 
     private var mediaController: MediaController? = null
     private var positionTickerJob: Job? = null
+    private var rollingJob: Job? = null
+    private var activeSessionId: Long = 0L
     private var lastPersistedAtMs = 0L
+
+    private var activeBook: BookEntity? = null
+    private var activeChapter: ChapterEntity? = null
+    private var activeTotalChapters: Int = 0
+    private var activeVoice: InstalledVoiceFiles? = null
+    private var activeChunks: List<NarrationChunk> = emptyList()
+    private var activeTimeline: ChapterTimeline? = null
+    private var playlistStartChunkIndex: Int = 0
+    private var loadedChunkCount: Int = 0
+    private var wantPlaying: Boolean = false
 
     private val _playbackState = MutableStateFlow(PlaybackState())
     val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
+
+    init {
+        scope.launch {
+            voiceModelManager.selectedModelId.collect { newVoiceId ->
+                val currentVoiceId = activeVoice?.spec?.id ?: return@collect
+                val book = activeBook ?: return@collect
+                val chapter = activeChapter ?: return@collect
+                if (newVoiceId != currentVoiceId && voiceModelManager.resolveInstalledVoice(newVoiceId) != null) {
+                    switchActiveSessionVoice(book, chapter, newVoiceId)
+                }
+            }
+        }
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -61,26 +93,31 @@ class AudiobookPlaybackController(
             }
         }
 
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            syncPositionFromController()
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
-            val controller = mediaController ?: return
-            val duration = controller.duration.takeIf { it > 0L } ?: _playbackState.value.durationMs
+            syncPositionFromController()
+            val allChunksLoaded = playlistStartChunkIndex + loadedChunkCount >= activeChunks.size
             _playbackState.update {
                 it.copy(
-                    isBuffering = playbackState == Player.STATE_BUFFERING,
-                    durationMs = duration,
-                    positionMs = controller.currentPosition.coerceAtLeast(0L),
+                    isBuffering = playbackState == Player.STATE_BUFFERING ||
+                        (playbackState == Player.STATE_ENDED && !allChunksLoaded && wantPlaying),
                 )
             }
-            if (playbackState == Player.STATE_ENDED) {
+            if (playbackState == Player.STATE_ENDED && allChunksLoaded && activeChunks.isNotEmpty()) {
                 handleChapterFinished()
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            wantPlaying = false
             _playbackState.update {
                 it.copy(
                     isPlaying = false,
                     isBuffering = false,
+                    isSynthesizingChunk = false,
                     errorMessage = error.message ?: "Audio playback error",
                 )
             }
@@ -93,6 +130,7 @@ class AudiobookPlaybackController(
         startPositionMs: Long? = null,
         autoPlay: Boolean = true,
     ): Boolean {
+        val voice = voiceModelManager.getActiveInstalledVoice() ?: return false
         val book = libraryRepository.getBook(bookId) ?: return false
         val chapters = libraryRepository.getChapters(bookId)
         if (chapters.isEmpty()) return false
@@ -100,26 +138,17 @@ class AudiobookPlaybackController(
         val targetIndex = (chapterIndex ?: book.currentChapterIndex).coerceIn(0, chapters.lastIndex)
         val targetChapter = chapters[targetIndex]
 
-        val isSameBookAndChapter = _playbackState.value.bookId == bookId &&
-            _playbackState.value.chapterId == targetChapter.id &&
-            _playbackState.value.isAudioReady
+        val sameActiveChapter = activeBook?.id == bookId &&
+            activeChapter?.id == targetChapter.id &&
+            activeVoice?.spec?.id == voice.spec.id &&
+            (_playbackState.value.isAudioReady || _playbackState.value.isSynthesizingChunk)
 
-        if (isSameBookAndChapter && startPositionMs == null) {
-            if (autoPlay && mediaController?.isPlaying == false) {
+        if (sameActiveChapter && startPositionMs == null) {
+            if (autoPlay && !wantPlaying) {
+                wantPlaying = true
                 mediaController?.play()
             }
             return true
-        }
-
-        val audioFile = targetChapter.audioFilePath?.let(::File)?.takeIf {
-            targetChapter.cacheStatus == ChapterCacheStatus.CACHED && it.exists() && it.length() > 0L
-        }
-
-        if (audioFile == null) {
-            if (chapterIndex != null && chapterIndex != book.currentChapterIndex) {
-                libraryRepository.updatePlaybackProgress(bookId, targetIndex, 0L)
-            }
-            return false
         }
 
         val resumePos = when {
@@ -127,75 +156,120 @@ class AudiobookPlaybackController(
             targetIndex == book.currentChapterIndex -> book.currentPositionMs.coerceAtLeast(0L)
             else -> 0L
         }
-        val normalizedSpeed = PlaybackSpeedConfig.normalize(book.playbackSpeed)
 
-        val controller = awaitController()
-        val mediaItem = buildMediaItem(book, targetChapter, audioFile)
-
-        controller.setMediaItem(mediaItem, resumePos)
-        controller.playbackParameters = PlaybackParameters(normalizedSpeed, 1.0f)
-        controller.prepare()
-        if (autoPlay) {
-            controller.play()
+        val chunks = TextChunker.chunkChapter(targetChapter.title, targetChapter.textContent)
+        if (chunks.isEmpty()) {
+            _playbackState.update { it.copy(errorMessage = "Chapter has no readable text.") }
+            return false
         }
 
-        _playbackState.value = PlaybackState(
-            bookId = book.id,
-            bookTitle = book.title,
-            bookAuthor = book.author,
-            coverPath = book.coverPath,
-            chapterId = targetChapter.id,
-            chapterIndex = targetIndex,
-            totalChapters = chapters.size,
-            chapterTitle = targetChapter.title,
-            isPlaying = autoPlay,
-            isBuffering = true,
-            isAudioReady = true,
-            positionMs = resumePos,
-            durationMs = targetChapter.durationMs,
-            playbackSpeed = normalizedSpeed,
-            errorMessage = null,
+        val cachedMap = chunkStore.loadCachedChunks(book.id, voice.spec.id, targetChapter.id)
+        val timeline = ChapterTimeline(
+            chunks = chunks,
+            actualDurationsMs = cachedMap.mapValues { it.value.durationMs },
         )
+        val resolvedStart = timeline.resolvePosition(resumePos)
 
-        libraryRepository.updatePlaybackProgress(book.id, targetIndex, resumePos)
-        precacheNextChapterIfPossible(book.id, chapters, targetIndex)
+        startRollingSession(
+            book = book,
+            chapter = targetChapter,
+            totalChapters = chapters.size,
+            voice = voice,
+            chunks = chunks,
+            timeline = timeline,
+            startChunkIndex = resolvedStart.chunkIndex,
+            startOffsetInChunkMs = resolvedStart.offsetInChunkMs,
+            autoPlay = autoPlay,
+        )
         return true
     }
 
-    fun togglePlayPause() {
-        val controller = mediaController ?: return
-        if (!_playbackState.value.isAudioReady) return
-        if (controller.isPlaying) {
-            controller.pause()
-        } else {
-            if (controller.playbackState == Player.STATE_ENDED) {
-                controller.seekTo(0L)
+    fun switchVoice(voiceModelId: String) {
+        if (voiceModelManager.resolveInstalledVoice(voiceModelId) == null) return
+        val wasSelected = voiceModelManager.selectedModelId.value == voiceModelId
+        voiceModelManager.selectModel(voiceModelId)
+        if (wasSelected) {
+            val book = activeBook ?: return
+            val chapter = activeChapter ?: return
+            if (activeVoice?.spec?.id != voiceModelId) {
+                switchActiveSessionVoice(book, chapter, voiceModelId)
             }
-            controller.play()
+        }
+    }
+
+    fun togglePlayPause() {
+        val state = _playbackState.value
+        val controller = mediaController
+        if (controller != null && state.isAudioReady) {
+            if (controller.isPlaying || wantPlaying) {
+                wantPlaying = false
+                controller.pause()
+            } else {
+                wantPlaying = true
+                val allLoaded = playlistStartChunkIndex + loadedChunkCount >= activeChunks.size
+                if (controller.playbackState == Player.STATE_ENDED && allLoaded) {
+                    seekTo(0L)
+                }
+                controller.play()
+            }
         }
     }
 
     fun pause() {
+        wantPlaying = false
         mediaController?.pause()
     }
 
-    fun seekTo(positionMs: Long) {
-        val controller = mediaController ?: return
-        if (!_playbackState.value.isAudioReady) return
-        val maxDuration = controller.duration.takeIf { it > 0L } ?: _playbackState.value.durationMs
-        val clamped = if (maxDuration > 0L) positionMs.coerceIn(0L, maxDuration) else positionMs.coerceAtLeast(0L)
-        controller.seekTo(clamped)
-        _playbackState.update { it.copy(positionMs = clamped) }
-        persistCurrentPosition()
+    fun seekTo(chapterPositionMs: Long) {
+        val timeline = activeTimeline ?: return
+        val book = activeBook ?: return
+        val chapter = activeChapter ?: return
+        val voice = activeVoice ?: return
+        if (activeChunks.isEmpty()) return
+
+        val clampedTarget = chapterPositionMs.coerceIn(0L, timeline.totalDurationMs())
+        val resolved = timeline.resolvePosition(clampedTarget)
+        val controller = mediaController
+
+        val loadedEndExclusive = playlistStartChunkIndex + loadedChunkCount
+        if (controller != null &&
+            _playbackState.value.isAudioReady &&
+            resolved.chunkIndex in playlistStartChunkIndex until loadedEndExclusive
+        ) {
+            val windowIndex = resolved.chunkIndex - playlistStartChunkIndex
+            controller.seekTo(windowIndex, resolved.offsetInChunkMs)
+            _playbackState.update {
+                it.copy(
+                    currentChunkIndex = resolved.chunkIndex,
+                    positionMs = clampedTarget,
+                )
+            }
+            persistCurrentPosition()
+        } else {
+            val keepPlaying = wantPlaying || _playbackState.value.isPlaying
+            scope.launch {
+                startRollingSession(
+                    book = book,
+                    chapter = chapter,
+                    totalChapters = activeTotalChapters,
+                    voice = voice,
+                    chunks = activeChunks,
+                    timeline = timeline,
+                    startChunkIndex = resolved.chunkIndex,
+                    startOffsetInChunkMs = resolved.offsetInChunkMs,
+                    autoPlay = keepPlaying,
+                )
+            }
+        }
     }
 
     fun rewind15Seconds() {
-        val currentPos = mediaController?.currentPosition ?: _playbackState.value.positionMs
+        val currentPos = currentChapterPositionMs()
         seekTo(currentPos - AudiobookPlaybackService.SEEK_BACK_MS)
     }
 
     fun forward30Seconds() {
-        val currentPos = mediaController?.currentPosition ?: _playbackState.value.positionMs
+        val currentPos = currentChapterPositionMs()
         seekTo(currentPos + AudiobookPlaybackService.SEEK_FORWARD_MS)
     }
 
@@ -207,12 +281,13 @@ class AudiobookPlaybackController(
             return
         }
         if (!state.hasPreviousChapter) return
+        val keepPlaying = wantPlaying || state.isPlaying
         scope.launch {
             openBookChapter(
                 bookId = bookId,
                 chapterIndex = state.chapterIndex - 1,
                 startPositionMs = 0L,
-                autoPlay = state.isPlaying,
+                autoPlay = keepPlaying,
             )
         }
     }
@@ -221,12 +296,13 @@ class AudiobookPlaybackController(
         val state = _playbackState.value
         val bookId = state.bookId ?: return
         if (!state.hasNextChapter) return
+        val keepPlaying = wantPlaying || state.isPlaying
         scope.launch {
             openBookChapter(
                 bookId = bookId,
                 chapterIndex = state.chapterIndex + 1,
                 startPositionMs = 0L,
-                autoPlay = state.isPlaying,
+                autoPlay = keepPlaying,
             )
         }
     }
@@ -247,17 +323,230 @@ class AudiobookPlaybackController(
     }
 
     fun stopIfBookMatches(bookId: Long) {
-        if (_playbackState.value.bookId != bookId) return
-        stopPositionTicker()
+        if (activeBook?.id != bookId && _playbackState.value.bookId != bookId) return
+        cancelSession()
         mediaController?.stop()
         mediaController?.clearMediaItems()
+        activeBook = null
+        activeChapter = null
+        activeVoice = null
+        activeChunks = emptyList()
+        activeTimeline = null
         _playbackState.value = PlaybackState()
+    }
+
+    private fun switchActiveSessionVoice(
+        book: BookEntity,
+        chapter: ChapterEntity,
+        newVoiceId: String,
+    ) {
+        val newVoice = voiceModelManager.resolveInstalledVoice(newVoiceId) ?: return
+        val keepPlaying = wantPlaying || _playbackState.value.isPlaying
+        val targetChunkIndex = currentChunkIndex().coerceIn(0, (activeChunks.size - 1).coerceAtLeast(0))
+
+        scope.launch {
+            val freshBook = libraryRepository.getBook(book.id) ?: book
+            val chunks = activeChunks.ifEmpty {
+                TextChunker.chunkChapter(chapter.title, chapter.textContent)
+            }
+            if (chunks.isEmpty()) return@launch
+
+            val cachedMap = chunkStore.loadCachedChunks(freshBook.id, newVoice.spec.id, chapter.id)
+            val timeline = ChapterTimeline(
+                chunks = chunks,
+                actualDurationsMs = cachedMap.mapValues { it.value.durationMs },
+            )
+
+            startRollingSession(
+                book = freshBook,
+                chapter = chapter,
+                totalChapters = activeTotalChapters,
+                voice = newVoice,
+                chunks = chunks,
+                timeline = timeline,
+                startChunkIndex = targetChunkIndex.coerceIn(0, chunks.lastIndex),
+                startOffsetInChunkMs = 0L,
+                autoPlay = keepPlaying,
+            )
+        }
+    }
+
+    private suspend fun startRollingSession(
+        book: BookEntity,
+        chapter: ChapterEntity,
+        totalChapters: Int,
+        voice: InstalledVoiceFiles,
+        chunks: List<NarrationChunk>,
+        timeline: ChapterTimeline,
+        startChunkIndex: Int,
+        startOffsetInChunkMs: Long,
+        autoPlay: Boolean,
+    ) {
+        cancelSession()
+        val sessionId = ++activeSessionId
+
+        activeBook = book
+        activeChapter = chapter
+        activeTotalChapters = totalChapters
+        activeVoice = voice
+        activeChunks = chunks
+        activeTimeline = timeline
+        playlistStartChunkIndex = startChunkIndex
+        loadedChunkCount = 0
+        wantPlaying = autoPlay
+
+        val normalizedSpeed = PlaybackSpeedConfig.normalize(book.playbackSpeed)
+        val initialPositionMs = timeline.toChapterPositionMs(startChunkIndex, startOffsetInChunkMs)
+        val initialCachedCount = chunkStore.loadCachedChunks(book.id, voice.spec.id, chapter.id).size
+
+        mediaController?.pause()
+        mediaController?.clearMediaItems()
+
+        _playbackState.value = PlaybackState(
+            bookId = book.id,
+            bookTitle = book.title,
+            bookAuthor = book.author,
+            coverPath = book.coverPath,
+            chapterId = chapter.id,
+            chapterIndex = chapter.chapterIndex,
+            totalChapters = totalChapters,
+            chapterTitle = chapter.title,
+            activeVoiceId = voice.spec.id,
+            activeVoiceName = voice.spec.displayName,
+            isPlaying = false,
+            isBuffering = true,
+            isSynthesizingChunk = true,
+            isAudioReady = false,
+            currentChunkIndex = startChunkIndex,
+            totalChunks = chunks.size,
+            cachedChunkCount = initialCachedCount,
+            positionMs = initialPositionMs,
+            durationMs = timeline.totalDurationMs(),
+            playbackSpeed = normalizedSpeed,
+            errorMessage = null,
+        )
+
+        libraryRepository.updatePlaybackProgress(book.id, chapter.chapterIndex, initialPositionMs)
+
+        rollingJob = scope.launch {
+            try {
+                val controller = awaitController()
+                if (sessionId != activeSessionId) return@launch
+
+                val firstChunk = chapterSynthesizer.synthesizeChunk(
+                    bookId = book.id,
+                    chapterId = chapter.id,
+                    chunkIndex = startChunkIndex,
+                    chunk = chunks[startChunkIndex],
+                    voiceId = voice.spec.id,
+                )
+                if (sessionId != activeSessionId) return@launch
+
+                timeline.updateChunkDuration(startChunkIndex, firstChunk.durationMs)
+                val firstOffset = startOffsetInChunkMs.coerceIn(0L, firstChunk.durationMs)
+                val firstMediaItem = buildMediaItem(book, chapter, firstChunk.file, startChunkIndex)
+
+                controller.setMediaItem(firstMediaItem, firstOffset)
+                controller.playbackParameters = PlaybackParameters(normalizedSpeed, 1.0f)
+                controller.prepare()
+                loadedChunkCount = 1
+
+                if (wantPlaying) {
+                    controller.play()
+                }
+
+                val cachedCountNow = chunkStore.loadCachedChunks(book.id, voice.spec.id, chapter.id).size
+                _playbackState.update {
+                    it.copy(
+                        isAudioReady = true,
+                        isSynthesizingChunk = false,
+                        isBuffering = false,
+                        isPlaying = wantPlaying,
+                        cachedChunkCount = cachedCountNow,
+                        positionMs = timeline.toChapterPositionMs(startChunkIndex, firstOffset),
+                        durationMs = timeline.totalDurationMs(),
+                    )
+                }
+
+                for (nextIndex in (startChunkIndex + 1) until chunks.size) {
+                    while (isActive && sessionId == activeSessionId && !wantPlaying) {
+                        val ahead = nextIndex - currentChunkIndex()
+                        if (ahead < PAUSED_PREFETCH_CHUNKS) break
+                        delay(PAUSED_WAIT_POLL_MS)
+                    }
+                    if (!isActive || sessionId != activeSessionId) return@launch
+
+                    val synthesized = chapterSynthesizer.synthesizeChunk(
+                        bookId = book.id,
+                        chapterId = chapter.id,
+                        chunkIndex = nextIndex,
+                        chunk = chunks[nextIndex],
+                        voiceId = voice.spec.id,
+                    )
+                    if (!isActive || sessionId != activeSessionId) return@launch
+
+                    timeline.updateChunkDuration(nextIndex, synthesized.durationMs)
+                    val nextItem = buildMediaItem(book, chapter, synthesized.file, nextIndex)
+                    val appendWindowIndex = loadedChunkCount
+                    controller.addMediaItem(nextItem)
+                    loadedChunkCount++
+
+                    if (wantPlaying && controller.playbackState == Player.STATE_ENDED) {
+                        controller.seekTo(appendWindowIndex, 0L)
+                        controller.prepare()
+                        controller.play()
+                    }
+
+                    val updatedCached = chunkStore.loadCachedChunks(book.id, voice.spec.id, chapter.id).size
+                    _playbackState.update {
+                        it.copy(
+                            cachedChunkCount = updatedCached,
+                            durationMs = timeline.totalDurationMs(),
+                        )
+                    }
+                }
+
+                if (sessionId == activeSessionId &&
+                    chunkStore.isChapterFullyCached(book.id, voice.spec.id, chapter.id, chunks.size)
+                ) {
+                    libraryRepository.updateChapterCacheState(
+                        chapterId = chapter.id,
+                        status = ChapterCacheStatus.CACHED,
+                        audioFilePath = chunkStore.chapterDir(book.id, voice.spec.id, chapter.id).absolutePath,
+                        cachedVoiceId = voice.spec.id,
+                        durationMs = timeline.totalDurationMs(),
+                        error = null,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (sessionId == activeSessionId) {
+                    wantPlaying = false
+                    _playbackState.update {
+                        it.copy(
+                            isPlaying = false,
+                            isBuffering = false,
+                            isSynthesizingChunk = false,
+                            errorMessage = error.message ?: "Failed to synthesize chapter audio",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun cancelSession() {
+        rollingJob?.cancel()
+        rollingJob = null
+        stopPositionTicker()
     }
 
     private fun handleChapterFinished() {
         val state = _playbackState.value
         val bookId = state.bookId ?: return
         if (shouldStopAfterChapter()) {
+            wantPlaying = false
             mediaController?.pause()
             _playbackState.update { it.copy(isPlaying = false) }
             persistCurrentPosition()
@@ -272,25 +561,45 @@ class AudiobookPlaybackController(
                     autoPlay = true,
                 )
                 if (!startedNext) {
+                    wantPlaying = false
                     _playbackState.update { it.copy(isPlaying = false) }
                 }
             }
         } else {
+            wantPlaying = false
             persistCurrentPosition()
         }
     }
 
-    private fun precacheNextChapterIfPossible(
-        bookId: Long,
-        chapters: List<ChapterEntity>,
-        currentIndex: Int,
-    ) {
-        val nextChapter = chapters.getOrNull(currentIndex + 1) ?: return
-        if (nextChapter.cacheStatus != ChapterCacheStatus.NOT_CACHED) return
-        if (voiceModelManager.getActiveInstalledVoice() == null) return
+    private fun currentChunkIndex(): Int {
+        val controller = mediaController ?: return _playbackState.value.currentChunkIndex
+        if (activeChunks.isEmpty() || loadedChunkCount <= 0) return _playbackState.value.currentChunkIndex
+        val windowIdx = controller.currentMediaItemIndex.coerceIn(0, loadedChunkCount - 1)
+        return (playlistStartChunkIndex + windowIdx).coerceIn(0, activeChunks.lastIndex)
+    }
 
-        scope.launch {
-            chapterCacheScheduler.enqueueChapter(bookId, nextChapter.id)
+    private fun currentChapterPositionMs(): Long {
+        val timeline = activeTimeline ?: return _playbackState.value.positionMs
+        val controller = mediaController ?: return _playbackState.value.positionMs
+        if (!_playbackState.value.isAudioReady || loadedChunkCount <= 0) return _playbackState.value.positionMs
+        val chunkIdx = currentChunkIndex()
+        val offsetInChunk = controller.currentPosition.coerceAtLeast(0L)
+        return timeline.toChapterPositionMs(chunkIdx, offsetInChunk)
+    }
+
+    private fun syncPositionFromController() {
+        val controller = mediaController ?: return
+        val timeline = activeTimeline ?: return
+        if (!_playbackState.value.isAudioReady || loadedChunkCount <= 0) return
+        val chunkIdx = currentChunkIndex()
+        val chapterPos = currentChapterPositionMs()
+        _playbackState.update {
+            it.copy(
+                currentChunkIndex = chunkIdx,
+                positionMs = chapterPos,
+                durationMs = timeline.totalDurationMs(),
+                isPlaying = controller.isPlaying,
+            )
         }
     }
 
@@ -298,21 +607,10 @@ class AudiobookPlaybackController(
         if (positionTickerJob?.isActive == true) return
         positionTickerJob = scope.launch {
             while (isActive) {
-                val controller = mediaController
-                if (controller != null) {
-                    val pos = controller.currentPosition.coerceAtLeast(0L)
-                    val dur = controller.duration.takeIf { it > 0L } ?: _playbackState.value.durationMs
-                    _playbackState.update {
-                        it.copy(
-                            positionMs = pos,
-                            durationMs = dur,
-                            isPlaying = controller.isPlaying,
-                        )
-                    }
-                    val now = System.currentTimeMillis()
-                    if (now - lastPersistedAtMs >= PERSIST_INTERVAL_MS) {
-                        persistCurrentPosition()
-                    }
+                syncPositionFromController()
+                val now = System.currentTimeMillis()
+                if (now - lastPersistedAtMs >= PERSIST_INTERVAL_MS) {
+                    persistCurrentPosition()
                 }
                 delay(POSITION_POLL_MS)
             }
@@ -328,7 +626,7 @@ class AudiobookPlaybackController(
         val state = _playbackState.value
         val bookId = state.bookId ?: return
         if (!state.isAudioReady) return
-        val position = mediaController?.currentPosition?.coerceAtLeast(0L) ?: state.positionMs
+        val position = currentChapterPositionMs()
         lastPersistedAtMs = System.currentTimeMillis()
         scope.launch {
             libraryRepository.updatePlaybackProgress(
@@ -343,6 +641,7 @@ class AudiobookPlaybackController(
         book: BookEntity,
         chapter: ChapterEntity,
         audioFile: File,
+        chunkIndex: Int,
     ): MediaItem {
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(chapter.title)
@@ -357,7 +656,7 @@ class AudiobookPlaybackController(
         }
 
         return MediaItem.Builder()
-            .setMediaId("${book.id}:${chapter.id}")
+            .setMediaId("${book.id}:${chapter.id}:$chunkIndex")
             .setUri(Uri.fromFile(audioFile))
             .setMediaMetadata(metadataBuilder.build())
             .build()
@@ -405,5 +704,7 @@ class AudiobookPlaybackController(
         private const val POSITION_POLL_MS = 500L
         private const val PERSIST_INTERVAL_MS = 3_000L
         private const val PREVIOUS_CHAPTER_RESTART_THRESHOLD_MS = 5_000L
+        private const val PAUSED_PREFETCH_CHUNKS = 3
+        private const val PAUSED_WAIT_POLL_MS = 300L
     }
 }

@@ -11,16 +11,22 @@ data class PlaybackState(
     val chapterIndex: Int = 0,
     val totalChapters: Int = 0,
     val chapterTitle: String = "",
+    val activeVoiceId: String? = null,
+    val activeVoiceName: String = "",
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
+    val isSynthesizingChunk: Boolean = false,
     val isAudioReady: Boolean = false,
+    val currentChunkIndex: Int = 0,
+    val totalChunks: Int = 0,
+    val cachedChunkCount: Int = 0,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
     val errorMessage: String? = null,
 ) {
     val hasActiveBook: Boolean
-        get() = bookId != null && isAudioReady
+        get() = bookId != null && (isAudioReady || isSynthesizingChunk)
 
     val hasPreviousChapter: Boolean
         get() = chapterIndex > 0
