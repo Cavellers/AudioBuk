@@ -24,6 +24,7 @@ interface LibraryRepository {
         chapterId: Long,
         status: ChapterCacheStatus,
         audioFilePath: String?,
+        cachedVoiceId: String?,
         durationMs: Long,
         error: String?,
     )
@@ -97,6 +98,7 @@ class RoomLibraryRepository(
         chapterId: Long,
         status: ChapterCacheStatus,
         audioFilePath: String?,
+        cachedVoiceId: String?,
         durationMs: Long,
         error: String?,
     ) {
@@ -104,6 +106,7 @@ class RoomLibraryRepository(
             chapterId = chapterId,
             status = status,
             audioFilePath = audioFilePath,
+            cachedVoiceId = cachedVoiceId,
             durationMs = durationMs,
             error = error,
         )

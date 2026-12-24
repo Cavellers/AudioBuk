@@ -136,7 +136,9 @@ fun BookDetailScreen(
             }
 
             else -> {
-                val cachedCount = uiState.chapters.count { it.cacheStatus == ChapterCacheStatus.CACHED }
+                val cachedCount = uiState.chapters.count {
+                    it.cacheStatus == ChapterCacheStatus.CACHED && it.cachedVoiceId == uiState.activeVoiceId
+                }
                 val allCached = uiState.chapters.isNotEmpty() && cachedCount == uiState.chapters.size
 
                 LazyColumn(
@@ -255,6 +257,8 @@ fun BookDetailScreen(
                             ChapterRow(
                                 chapter = chapter,
                                 isCurrent = chapter.chapterIndex == book.currentChapterIndex,
+                                activeVoiceId = uiState.activeVoiceId,
+                                activeVoiceName = uiState.activeVoiceName,
                                 onClick = { onOpenPlayer(book.id, chapter.chapterIndex, null) },
                                 onPreviewTextClick = { previewChapter = chapter },
                                 onCacheClick = { viewModel.cacheChapter(chapter.id) },
@@ -385,12 +389,21 @@ fun BookDetailScreen(
 private fun ChapterRow(
     chapter: ChapterEntity,
     isCurrent: Boolean,
+    activeVoiceId: String?,
+    activeVoiceName: String,
     onClick: () -> Unit,
     onPreviewTextClick: () -> Unit,
     onCacheClick: () -> Unit,
 ) {
     val estimatedDurationMs = remember(chapter.id, chapter.textContent.length) {
         BookTextCleaner.estimateReadingDurationMs(chapter.textContent)
+    }
+    val effectiveStatus = if (chapter.cacheStatus == ChapterCacheStatus.CACHED &&
+        chapter.cachedVoiceId != activeVoiceId
+    ) {
+        ChapterCacheStatus.NOT_CACHED
+    } else {
+        chapter.cacheStatus
     }
 
     ListItem(
@@ -408,17 +421,20 @@ private fun ChapterRow(
             )
         },
         supportingContent = {
-            val statusLabel = when (chapter.cacheStatus) {
-                ChapterCacheStatus.NOT_CACHED -> "Not cached • ~${formatPlaybackTime(estimatedDurationMs)}"
+            val statusLabel = when (effectiveStatus) {
+                ChapterCacheStatus.NOT_CACHED -> "Streams on play • ~${formatPlaybackTime(estimatedDurationMs)}"
                 ChapterCacheStatus.QUEUED -> "Queued for synthesis"
-                ChapterCacheStatus.GENERATING -> "Generating audio..."
-                ChapterCacheStatus.CACHED -> "Cached • ${formatPlaybackTime(chapter.durationMs)}"
+                ChapterCacheStatus.GENERATING -> "Caching audio..."
+                ChapterCacheStatus.CACHED -> {
+                    val voiceTag = if (activeVoiceName.isNotBlank()) " ($activeVoiceName)" else ""
+                    "Cached$voiceTag • ${formatPlaybackTime(chapter.durationMs)}"
+                }
                 ChapterCacheStatus.FAILED -> chapter.cacheError ?: "Synthesis failed"
             }
             Text(
                 text = statusLabel,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (chapter.cacheStatus == ChapterCacheStatus.FAILED) {
+                color = if (effectiveStatus == ChapterCacheStatus.FAILED) {
                     MaterialTheme.colorScheme.error
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -436,7 +452,7 @@ private fun ChapterRow(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                when (chapter.cacheStatus) {
+                when (effectiveStatus) {
                     ChapterCacheStatus.CACHED -> Icon(
                         imageVector = Icons.Filled.CheckCircle,
                         contentDescription = "Cached",

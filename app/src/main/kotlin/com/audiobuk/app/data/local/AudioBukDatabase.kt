@@ -5,6 +5,8 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.audiobuk.app.data.local.dao.BookDao
 import com.audiobuk.app.data.local.dao.BookmarkDao
 import com.audiobuk.app.data.local.dao.ChapterDao
@@ -18,7 +20,7 @@ import com.audiobuk.app.data.local.entity.ChapterEntity
         ChapterEntity::class,
         BookmarkEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 @TypeConverters(AudioBukConverters::class)
@@ -30,11 +32,19 @@ abstract class AudioBukDatabase : RoomDatabase() {
     companion object {
         private const val DATABASE_NAME = "audiobuk.db"
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chapters ADD COLUMN cachedVoiceId TEXT")
+            }
+        }
+
         fun create(context: Context): AudioBukDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 AudioBukDatabase::class.java,
                 DATABASE_NAME,
-            ).build()
+            )
+                .addMigrations(MIGRATION_1_2)
+                .build()
     }
 }

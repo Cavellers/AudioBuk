@@ -29,6 +29,7 @@ data class ChapterEntity(
     val title: String,
     val textContent: String,
     val audioFilePath: String? = null,
+    val cachedVoiceId: String? = null,
     val durationMs: Long = 0L,
     val cacheStatus: ChapterCacheStatus = ChapterCacheStatus.NOT_CACHED,
     val cacheError: String? = null,
