@@ -15,6 +15,9 @@ ksp = "2.3.16"
 room = "2.8.5"
 pdfboxAndroid = "2.0.27.0"
 jsoup = "1.24.1"
+workManager = "2.12.0"
+commonsCompress = "1.28.0"
+sherpaOnnx = "v1.13.8"
 nav3Core = "1.0.1"
 lifecycleViewmodelNav3 = "2.10.0"
 
@@ -46,6 +49,9 @@ androidx-room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 pdfbox-android = { module = "com.tom-roush:pdfbox-android", version.ref = "pdfboxAndroid" }
 jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
+androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "workManager" }
+commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commonsCompress" }
+sherpa-onnx = { module = "com.github.k2-fsa.sherpa-onnx:sherpa-onnx", version.ref = "sherpaOnnx" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "androidGradlePlugin" }

@@ -88,4 +88,7 @@ dependencies {
 
   implementation(libs.pdfbox.android)
   implementation(libs.jsoup)
+  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.commons.compress)
+  implementation(libs.sherpa.onnx)
 }
