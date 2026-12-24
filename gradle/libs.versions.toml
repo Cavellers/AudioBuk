@@ -18,6 +18,7 @@ jsoup = "1.24.1"
 workManager = "2.12.0"
 commonsCompress = "1.28.0"
 sherpaOnnx = "v1.13.8"
+media3 = "1.11.2"
 nav3Core = "1.0.1"
 lifecycleViewmodelNav3 = "2.10.0"
 
@@ -52,6 +53,8 @@ jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
 androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "workManager" }
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commonsCompress" }
 sherpa-onnx = { module = "com.github.k2-fsa.sherpa-onnx:sherpa-onnx", version.ref = "sherpaOnnx" }
+androidx-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
+androidx-media3-session = { module = "androidx.media3:media3-session", version.ref = "media3" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "androidGradlePlugin" }
