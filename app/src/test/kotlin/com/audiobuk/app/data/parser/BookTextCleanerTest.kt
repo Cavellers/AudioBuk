@@ -63,10 +63,10 @@ class BookTextCleanerTest {
 
     @Test
     fun convertsSceneDividersAndSmoothsEmDashes() {
-        val raw = "He paused—listening closely.\n\n* * *\n\nLater that night."
+        val raw = "He paused—listening closely.\n\n* * *\n\nLater that night.\n\n= = = = = =\n\nDawn broke."
         val cleaned = BookTextCleaner.cleanForNarration(raw)
         assertEquals(
-            "He paused — listening closely.\n\n${BookTextCleaner.SCENE_BREAK_MARKER}\n\nLater that night.",
+            "He paused — listening closely.\n\n${BookTextCleaner.SCENE_BREAK_MARKER}\n\nLater that night.\n\n${BookTextCleaner.SCENE_BREAK_MARKER}\n\nDawn broke.",
             cleaned,
         )
     }
