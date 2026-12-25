@@ -7,7 +7,7 @@ object BookTextCleaner {
         pattern = """^\s*(?:[-–—•|]?\s*\d{1,5}\s*[-–—•|]?|page\s+\d{1,5}(?:\s+of\s+\d{1,5})?)\s*$""",
         option = RegexOption.IGNORE_CASE,
     )
-    private val sceneDividerLineRegex = Regex("""^\s*(?:[*•~#—–_-]\s*){3,}$""")
+    private val sceneDividerLineRegex = Regex("""^\s*(?:[*•~#—–_=-]\s*){3,}$""")
     private val hyphenBreakRegex = Regex("""(\p{L}+)-\s*\n\s*(\p{L}+)""")
     private val multipleBlankLinesRegex = Regex("""\n{3,}""")
     private val inlineWhitespaceRegex = Regex("""[ \t\u00A0]+""")

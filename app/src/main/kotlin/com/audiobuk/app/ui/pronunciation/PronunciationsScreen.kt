@@ -270,7 +270,7 @@ fun PronunciationsScreen(
                         value = replacementInput,
                         onValueChange = { replacementInput = it },
                         label = { Text("Spoken phonetic spelling") },
-                        placeholder = { Text("e.g. Mwah-deeb") },
+                        placeholder = { Text("e.g. Kah-len-dar") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         trailingIcon = {

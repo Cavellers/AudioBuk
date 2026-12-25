@@ -49,24 +49,24 @@ class BookTextCleanerTest {
     @Test
     fun joinsMidSentencePageBreaksWithoutForcingParagraphs() {
         val pages = listOf(
-            "Paul looked out across the open",
-            "desert as the wind rose.",
+            "Clara looked out across the quiet",
+            "harbor as the wind rose.",
             "The second paragraph begins after a full stop.",
         )
 
         val joined = BookTextCleaner.joinPagesPreservingSentences(pages)
         assertEquals(
-            "Paul looked out across the open desert as the wind rose.\n\nThe second paragraph begins after a full stop.",
+            "Clara looked out across the quiet harbor as the wind rose.\n\nThe second paragraph begins after a full stop.",
             joined,
         )
     }
 
     @Test
     fun convertsSceneDividersAndSmoothsEmDashes() {
-        val raw = "He paused—listening closely.\n\n* * *\n\nLater that night."
+        val raw = "He paused—listening closely.\n\n* * *\n\nLater that night.\n\n= = = = = =\n\nDawn broke."
         val cleaned = BookTextCleaner.cleanForNarration(raw)
         assertEquals(
-            "He paused — listening closely.\n\n${BookTextCleaner.SCENE_BREAK_MARKER}\n\nLater that night.",
+            "He paused — listening closely.\n\n${BookTextCleaner.SCENE_BREAK_MARKER}\n\nLater that night.\n\n${BookTextCleaner.SCENE_BREAK_MARKER}\n\nDawn broke.",
             cleaned,
         )
     }
