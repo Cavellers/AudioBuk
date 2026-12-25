@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
@@ -24,6 +26,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -115,10 +118,12 @@ fun SettingsScreen(
                     pack = pack,
                     isInstalled = pack.id in uiState.installedPackIds,
                     selectedVoiceId = uiState.selectedVoiceId,
+                    previewingVoiceId = uiState.previewingVoiceId,
                     downloadState = uiState.downloadState,
                     isAnyDownloadBusy = isAnyDownloadBusy,
                     onDownload = { viewModel.downloadPack(pack.id) },
                     onSelectVoice = { voiceId -> viewModel.selectVoice(voiceId) },
+                    onPreviewVoice = { voiceId -> viewModel.previewVoice(voiceId) },
                     onDelete = { viewModel.deletePack(pack.id) },
                 )
             }
@@ -195,13 +200,18 @@ private fun VoicePackCard(
     pack: VoicePackSpec,
     isInstalled: Boolean,
     selectedVoiceId: String,
+    previewingVoiceId: String?,
     downloadState: VoiceDownloadState,
     isAnyDownloadBusy: Boolean,
     onDownload: () -> Unit,
     onSelectVoice: (String) -> Unit,
+    onPreviewVoice: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
-    val hasActiveVoice = isInstalled && pack.voices.any { it.id == selectedVoiceId }
+    val activeVoiceInPack = pack.voices.firstOrNull { it.id == selectedVoiceId }
+    val hasActiveVoice = isInstalled && activeVoiceInPack != null
+    val previewTargetVoice = activeVoiceInPack ?: pack.voices.first()
+    val isPreviewingThisPack = previewingVoiceId != null && pack.voices.any { it.id == previewingVoiceId }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -279,14 +289,36 @@ private fun VoicePackCard(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(onClick = onDelete) {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = null,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Remove Pack")
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilledTonalButton(
+                            onClick = { onPreviewVoice(previewTargetVoice.id) },
+                            enabled = previewingVoiceId == null,
+                        ) {
+                            if (isPreviewingThisPack) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Preview ${previewTargetVoice.displayName}")
+                        }
+                        IconButton(onClick = onDelete) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "Remove voice pack",
+                            )
+                        }
                     }
                 } else {
                     val onlyVoice = pack.voices.first()
@@ -302,6 +334,25 @@ private fun VoicePackCard(
                             Button(onClick = { onSelectVoice(onlyVoice.id) }) {
                                 Text("Use Voice")
                             }
+                        }
+                        OutlinedButton(
+                            onClick = { onPreviewVoice(onlyVoice.id) },
+                            enabled = previewingVoiceId == null,
+                        ) {
+                            if (isPreviewingThisPack) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Preview")
                         }
                         IconButton(onClick = onDelete) {
                             Icon(
