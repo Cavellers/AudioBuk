@@ -13,17 +13,25 @@ import com.audiobuk.app.data.tts.SherpaOnnxSynthesizer
 import com.audiobuk.app.data.tts.VoiceModelManager
 import com.audiobuk.app.playback.AudiobookPlaybackController
 import com.audiobuk.app.playback.SleepTimerManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val database: AudioBukDatabase = AudioBukDatabase.create(appContext)
     val libraryRepository: LibraryRepository = RoomLibraryRepository(database)
     val chapterChunkStore: ChapterChunkStore = ChapterChunkStore(File(appContext.filesDir, "audio_cache"))
     val bookImportManager: BookImportManager = BookImportManager(appContext, libraryRepository, chapterChunkStore)
     val voiceModelManager: VoiceModelManager = VoiceModelManager(appContext)
     val chapterSynthesizer: ChapterSynthesizer = SherpaOnnxSynthesizer(voiceModelManager, chapterChunkStore)
-    val pronunciationPreviewPlayer: PronunciationPreviewPlayer = PronunciationPreviewPlayer(chapterSynthesizer)
+    val pronunciationPreviewPlayer: PronunciationPreviewPlayer = PronunciationPreviewPlayer(
+        chapterSynthesizer = chapterSynthesizer,
+        previewCacheDir = File(appContext.cacheDir, "voice_previews"),
+    )
     val chapterCacheScheduler: ChapterCacheScheduler = ChapterCacheScheduler(
         context = appContext,
         libraryRepository = libraryRepository,
@@ -43,4 +51,10 @@ class AppContainer(context: Context) {
         voiceModelManager = voiceModelManager,
         shouldStopAfterChapter = { sleepTimerManager.consumeEndOfChapterStop() },
     )
+
+    init {
+        appScope.launch {
+            runCatching { chapterSynthesizer.warmUp() }
+        }
+    }
 }

@@ -47,6 +47,8 @@ interface ChapterSynthesizer {
         voiceId: String? = null,
     ): SynthesizedPreview
 
+    suspend fun warmUp(voiceId: String? = null)
+
     suspend fun releaseEngine()
 }
 
@@ -56,7 +58,9 @@ class SherpaOnnxSynthesizer(
 ) : ChapterSynthesizer {
     private val synthesisMutex = Mutex()
 
+    @Volatile
     private var loadedPackId: String? = null
+    @Volatile
     private var offlineTts: OfflineTts? = null
 
     override suspend fun synthesizeChunk(
@@ -182,18 +186,32 @@ class SherpaOnnxSynthesizer(
         }
     }
 
+    override suspend fun warmUp(voiceId: String?) = withContext(Dispatchers.Default) {
+        val voice = resolveVoiceOrNull(voiceId) ?: return@withContext
+        if (offlineTts != null && loadedPackId == voice.pack.id) return@withContext
+        synthesisMutex.withLock {
+            ensureActive()
+            getOrLoadEngineLocked(voice)
+        }
+        Unit
+    }
+
     override suspend fun releaseEngine() {
         synthesisMutex.withLock {
             releaseEngineLocked()
         }
     }
 
-    private fun resolveVoice(requestedVoiceId: String?): InstalledVoiceFiles {
+    private fun resolveVoiceOrNull(requestedVoiceId: String?): InstalledVoiceFiles? {
         if (!requestedVoiceId.isNullOrBlank()) {
             val resolved = voiceModelManager.resolveInstalledVoice(requestedVoiceId)
             if (resolved != null) return resolved
         }
         return voiceModelManager.getActiveInstalledVoice()
+    }
+
+    private fun resolveVoice(requestedVoiceId: String?): InstalledVoiceFiles {
+        return resolveVoiceOrNull(requestedVoiceId)
             ?: throw IllegalStateException("No offline voice installed. Download a voice model in Settings first.")
     }
 
