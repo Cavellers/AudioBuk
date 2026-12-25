@@ -5,6 +5,8 @@ import com.audiobuk.app.data.parser.BookTextCleaner
 data class NarrationChunk(
     val text: String,
     val pauseAfterMs: Long,
+    val isTitle: Boolean = false,
+    val hasSceneBreakAfter: Boolean = false,
 )
 
 object TextChunker {
@@ -31,7 +33,13 @@ object TextChunker {
             speakableContentRegex.containsMatchIn(cleanTitle) &&
             !cleanBody.startsWith(cleanTitle, ignoreCase = true)
         ) {
-            result.add(NarrationChunk(text = cleanTitle, pauseAfterMs = TITLE_PAUSE_MS))
+            result.add(
+                NarrationChunk(
+                    text = cleanTitle,
+                    pauseAfterMs = TITLE_PAUSE_MS,
+                    isTitle = true,
+                )
+            )
         }
 
         val rawBlocks = cleanBody
@@ -46,7 +54,12 @@ object TextChunker {
             if (block == BookTextCleaner.SCENE_BREAK_MARKER) {
                 if (result.isNotEmpty()) {
                     val prev = result.removeAt(result.lastIndex)
-                    result.add(prev.copy(pauseAfterMs = maxOf(prev.pauseAfterMs, SCENE_BREAK_PAUSE_MS)))
+                    result.add(
+                        prev.copy(
+                            pauseAfterMs = maxOf(prev.pauseAfterMs, SCENE_BREAK_PAUSE_MS),
+                            hasSceneBreakAfter = true,
+                        )
+                    )
                 }
                 continue
             }

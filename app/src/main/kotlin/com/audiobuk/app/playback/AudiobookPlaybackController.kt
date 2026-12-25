@@ -64,8 +64,16 @@ class AudiobookPlaybackController(
     private var activeChapter: ChapterEntity? = null
     private var activeTotalChapters: Int = 0
     private var activeVoice: InstalledVoiceFiles? = null
+    private var activeDisplayChunks: List<NarrationChunk> = emptyList()
     private var activeChunks: List<NarrationChunk> = emptyList()
     private var activeTimeline: ChapterTimeline? = null
+
+    private data class PreparedChapterChunks(
+        val displayChunks: List<NarrationChunk>,
+        val spokenChunks: List<NarrationChunk>,
+        val cachedMap: Map<Int, CachedAudioChunk>,
+        val timeline: ChapterTimeline,
+    )
     private var playlistStartChunkIndex: Int = 0
     private var loadedChunkCount: Int = 0
     private var wantPlaying: Boolean = false
@@ -132,6 +140,7 @@ class AudiobookPlaybackController(
         bookId: Long,
         chapterIndex: Int? = null,
         startPositionMs: Long? = null,
+        startChunkIndex: Int? = null,
         autoPlay: Boolean = true,
     ): Boolean {
         val voice = voiceModelManager.getActiveInstalledVoice() ?: return false
@@ -147,7 +156,7 @@ class AudiobookPlaybackController(
             activeVoice?.profile?.id == voice.profile.id &&
             (_playbackState.value.isAudioReady || _playbackState.value.isSynthesizingChunk)
 
-        if (sameActiveChapter && startPositionMs == null) {
+        if (sameActiveChapter && startPositionMs == null && startChunkIndex == null) {
             if (autoPlay && !wantPlaying) {
                 wantPlaying = true
                 mediaController?.play()
@@ -163,35 +172,48 @@ class AudiobookPlaybackController(
 
         val rules = libraryRepository.getEnabledPronunciationRules(book.id)
         val prepared = withContext(Dispatchers.Default) {
-            val spokenTitle = PronunciationProcessor.apply(targetChapter.title, rules)
-            val spokenBody = PronunciationProcessor.apply(targetChapter.textContent, rules)
-            val chunks = TextChunker.chunkChapter(spokenTitle, spokenBody)
-            if (chunks.isEmpty()) return@withContext null
+            val displayChunks = TextChunker.chunkChapter(targetChapter.title, targetChapter.textContent)
+            if (displayChunks.isEmpty()) return@withContext null
+            val spokenChunks = PronunciationProcessor.applyToChunks(displayChunks, rules)
             val cachedMap = chunkStore.loadCachedChunks(book.id, voice.profile.id, targetChapter.id)
             val timeline = ChapterTimeline(
-                chunks = chunks,
+                chunks = spokenChunks,
                 actualDurationsMs = cachedMap.mapValues { it.value.durationMs },
             )
-            Triple(chunks, cachedMap, timeline)
+            PreparedChapterChunks(
+                displayChunks = displayChunks,
+                spokenChunks = spokenChunks,
+                cachedMap = cachedMap,
+                timeline = timeline,
+            )
         }
         if (prepared == null) {
             _playbackState.update { it.copy(errorMessage = "Chapter has no readable text.") }
             return false
         }
-        val (chunks, cachedMap, timeline) = prepared
-        val resolvedStart = timeline.resolvePosition(resumePos)
+        val resolvedStartChunk: Int
+        val resolvedOffsetMs: Long
+        if (startChunkIndex != null) {
+            resolvedStartChunk = startChunkIndex.coerceIn(0, prepared.spokenChunks.lastIndex)
+            resolvedOffsetMs = 0L
+        } else {
+            val resolved = prepared.timeline.resolvePosition(resumePos)
+            resolvedStartChunk = resolved.chunkIndex
+            resolvedOffsetMs = resolved.offsetInChunkMs
+        }
 
         startRollingSession(
             book = book,
             chapter = targetChapter,
             totalChapters = chapters.size,
             voice = voice,
-            chunks = chunks,
-            timeline = timeline,
-            startChunkIndex = resolvedStart.chunkIndex,
-            startOffsetInChunkMs = resolvedStart.offsetInChunkMs,
+            displayChunks = prepared.displayChunks,
+            chunks = prepared.spokenChunks,
+            timeline = prepared.timeline,
+            startChunkIndex = resolvedStartChunk,
+            startOffsetInChunkMs = resolvedOffsetMs,
             autoPlay = autoPlay,
-            initialCachedMap = cachedMap,
+            initialCachedMap = prepared.cachedMap,
         )
         return true
     }
@@ -268,10 +290,59 @@ class AudiobookPlaybackController(
                     chapter = chapter,
                     totalChapters = activeTotalChapters,
                     voice = voice,
+                    displayChunks = activeDisplayChunks,
                     chunks = activeChunks,
                     timeline = timeline,
                     startChunkIndex = resolved.chunkIndex,
                     startOffsetInChunkMs = resolved.offsetInChunkMs,
+                    autoPlay = keepPlaying,
+                    initialCachedMap = cachedMap,
+                )
+            }
+        }
+    }
+
+    fun seekToChunk(chunkIndex: Int) {
+        val timeline = activeTimeline ?: return
+        val book = activeBook ?: return
+        val chapter = activeChapter ?: return
+        val voice = activeVoice ?: return
+        if (activeChunks.isEmpty()) return
+
+        val clampedIndex = chunkIndex.coerceIn(0, activeChunks.lastIndex)
+        val targetMs = timeline.chunkStartOffsetMs(clampedIndex)
+        val controller = mediaController
+        val loadedEndExclusive = playlistStartChunkIndex + loadedChunkCount
+
+        if (controller != null &&
+            _playbackState.value.isAudioReady &&
+            clampedIndex in playlistStartChunkIndex until loadedEndExclusive
+        ) {
+            val windowIndex = clampedIndex - playlistStartChunkIndex
+            controller.seekTo(windowIndex, 0L)
+            _playbackState.update {
+                it.copy(
+                    currentChunkIndex = clampedIndex,
+                    positionMs = targetMs,
+                )
+            }
+            persistCurrentPosition()
+        } else {
+            val keepPlaying = wantPlaying || _playbackState.value.isPlaying
+            scope.launch {
+                val cachedMap = withContext(Dispatchers.IO) {
+                    chunkStore.loadCachedChunks(book.id, voice.profile.id, chapter.id)
+                }
+                startRollingSession(
+                    book = book,
+                    chapter = chapter,
+                    totalChapters = activeTotalChapters,
+                    voice = voice,
+                    displayChunks = activeDisplayChunks,
+                    chunks = activeChunks,
+                    timeline = timeline,
+                    startChunkIndex = clampedIndex,
+                    startOffsetInChunkMs = 0L,
                     autoPlay = keepPlaying,
                     initialCachedMap = cachedMap,
                 )
@@ -358,22 +429,22 @@ class AudiobookPlaybackController(
             if (wasActiveBook && chapter != null && voice != null) {
                 val freshBook = libraryRepository.getBook(bookId) ?: return@launch
                 val rules = libraryRepository.getEnabledPronunciationRules(bookId)
-                val chunks = withContext(Dispatchers.Default) {
-                    val spokenTitle = PronunciationProcessor.apply(chapter.title, rules)
-                    val spokenBody = PronunciationProcessor.apply(chapter.textContent, rules)
-                    TextChunker.chunkChapter(spokenTitle, spokenBody)
+                val (displayChunks, spokenChunks) = withContext(Dispatchers.Default) {
+                    val base = TextChunker.chunkChapter(chapter.title, chapter.textContent)
+                    base to PronunciationProcessor.applyToChunks(base, rules)
                 }
-                if (chunks.isEmpty()) return@launch
+                if (spokenChunks.isEmpty()) return@launch
 
-                val timeline = ChapterTimeline(chunks)
+                val timeline = ChapterTimeline(spokenChunks)
                 startRollingSession(
                     book = freshBook,
                     chapter = chapter,
                     totalChapters = activeTotalChapters,
                     voice = voice,
-                    chunks = chunks,
+                    displayChunks = displayChunks,
+                    chunks = spokenChunks,
                     timeline = timeline,
-                    startChunkIndex = resumeChunkIndex.coerceIn(0, chunks.lastIndex),
+                    startChunkIndex = resumeChunkIndex.coerceIn(0, spokenChunks.lastIndex),
                     startOffsetInChunkMs = 0L,
                     autoPlay = keepPlaying,
                     initialCachedMap = emptyMap(),
@@ -390,6 +461,7 @@ class AudiobookPlaybackController(
         activeBook = null
         activeChapter = null
         activeVoice = null
+        activeDisplayChunks = emptyList()
         activeChunks = emptyList()
         activeTimeline = null
         _playbackState.value = PlaybackState()
@@ -408,31 +480,34 @@ class AudiobookPlaybackController(
             val freshBook = libraryRepository.getBook(book.id) ?: book
             val rules = libraryRepository.getEnabledPronunciationRules(freshBook.id)
             val prepared = withContext(Dispatchers.Default) {
-                val chunks = TextChunker.chunkChapter(
-                    PronunciationProcessor.apply(chapter.title, rules),
-                    PronunciationProcessor.apply(chapter.textContent, rules),
-                )
-                if (chunks.isEmpty()) return@withContext null
+                val displayChunks = TextChunker.chunkChapter(chapter.title, chapter.textContent)
+                if (displayChunks.isEmpty()) return@withContext null
+                val spokenChunks = PronunciationProcessor.applyToChunks(displayChunks, rules)
                 val cachedMap = chunkStore.loadCachedChunks(freshBook.id, newVoice.profile.id, chapter.id)
                 val timeline = ChapterTimeline(
-                    chunks = chunks,
+                    chunks = spokenChunks,
                     actualDurationsMs = cachedMap.mapValues { it.value.durationMs },
                 )
-                Triple(chunks, cachedMap, timeline)
+                PreparedChapterChunks(
+                    displayChunks = displayChunks,
+                    spokenChunks = spokenChunks,
+                    cachedMap = cachedMap,
+                    timeline = timeline,
+                )
             } ?: return@launch
 
-            val (chunks, cachedMap, timeline) = prepared
             startRollingSession(
                 book = freshBook,
                 chapter = chapter,
                 totalChapters = activeTotalChapters,
                 voice = newVoice,
-                chunks = chunks,
-                timeline = timeline,
-                startChunkIndex = targetChunkIndex.coerceIn(0, chunks.lastIndex),
+                displayChunks = prepared.displayChunks,
+                chunks = prepared.spokenChunks,
+                timeline = prepared.timeline,
+                startChunkIndex = targetChunkIndex.coerceIn(0, prepared.spokenChunks.lastIndex),
                 startOffsetInChunkMs = 0L,
                 autoPlay = keepPlaying,
-                initialCachedMap = cachedMap,
+                initialCachedMap = prepared.cachedMap,
             )
         }
     }
@@ -442,6 +517,7 @@ class AudiobookPlaybackController(
         chapter: ChapterEntity,
         totalChapters: Int,
         voice: InstalledVoiceFiles,
+        displayChunks: List<NarrationChunk>,
         chunks: List<NarrationChunk>,
         timeline: ChapterTimeline,
         startChunkIndex: Int,
@@ -456,6 +532,7 @@ class AudiobookPlaybackController(
         activeChapter = chapter
         activeTotalChapters = totalChapters
         activeVoice = voice
+        activeDisplayChunks = displayChunks
         activeChunks = chunks
         activeTimeline = timeline
         playlistStartChunkIndex = startChunkIndex
@@ -487,6 +564,7 @@ class AudiobookPlaybackController(
             currentChunkIndex = startChunkIndex,
             totalChunks = chunks.size,
             cachedChunkCount = cachedChunkIndices.size,
+            displayChunks = displayChunks,
             positionMs = initialPositionMs,
             durationMs = timeline.totalDurationMs(),
             playbackSpeed = normalizedSpeed,

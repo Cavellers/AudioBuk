@@ -7,6 +7,8 @@ import com.audiobuk.app.data.local.entity.BookmarkEntity
 import com.audiobuk.app.data.local.entity.ChapterEntity
 import com.audiobuk.app.data.repository.LibraryRepository
 import com.audiobuk.app.data.tts.ChapterCacheScheduler
+import com.audiobuk.app.data.tts.NarrationChunk
+import com.audiobuk.app.data.tts.TextChunker
 import com.audiobuk.app.data.tts.VoiceModelCatalog
 import com.audiobuk.app.data.tts.VoiceModelManager
 import com.audiobuk.app.data.tts.VoiceProfile
@@ -33,8 +35,10 @@ data class PlayerUiState(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val isSynthesizingChunk: Boolean = false,
+    val currentChunkIndex: Int = 0,
     val cachedChunkCount: Int = 0,
     val totalChunks: Int = 0,
+    val readAlongChunks: List<NarrationChunk> = emptyList(),
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
@@ -70,6 +74,8 @@ class PlayerViewModel(
     private val selectedChapterOverride = MutableStateFlow(initialChapterIndex)
     private val showVoiceRequiredDialog = MutableStateFlow(false)
     private val statusMessage = MutableStateFlow<String?>(null)
+    private var cachedFallbackChapterId: Long = -1L
+    private var cachedFallbackChunks: List<NarrationChunk> = emptyList()
 
     private data class VoiceUiSlice(
         val selectedVoiceId: String,
@@ -176,6 +182,27 @@ class PlayerViewModel(
     fun seekTo(positionMs: Long) {
         if (uiState.value.isCurrentChapterActive) {
             playbackController.seekTo(positionMs)
+        }
+    }
+
+    fun seekToChunk(chunkIndex: Int) {
+        val state = uiState.value
+        val chapter = state.currentChapter ?: return
+        if (state.isCurrentChapterActive) {
+            playbackController.seekToChunk(chunkIndex)
+            return
+        }
+        if (voiceModelManager.getActiveInstalledVoice() == null) {
+            showVoiceRequiredDialog.value = true
+            return
+        }
+        viewModelScope.launch {
+            playbackController.openBookChapter(
+                bookId = bookId,
+                chapterIndex = chapter.chapterIndex,
+                startChunkIndex = chunkIndex,
+                autoPlay = true,
+            )
         }
     }
 
@@ -358,6 +385,12 @@ class PlayerViewModel(
             else -> 0L
         }
 
+        val readAlongChunks = when {
+            isCurrentChapterActive && playback.displayChunks.isNotEmpty() -> playback.displayChunks
+            selectedChapter != null -> fallbackDisplayChunksFor(selectedChapter)
+            else -> emptyList()
+        }
+
         return PlayerUiState(
             book = book,
             chapters = chapters,
@@ -371,8 +404,10 @@ class PlayerViewModel(
             isPlaying = isCurrentChapterActive && playback.isPlaying,
             isBuffering = isCurrentChapterActive && playback.isBuffering,
             isSynthesizingChunk = isCurrentChapterActive && playback.isSynthesizingChunk,
+            currentChunkIndex = if (isCurrentChapterActive) playback.currentChunkIndex else 0,
             cachedChunkCount = if (isCurrentChapterActive) playback.cachedChunkCount else 0,
             totalChunks = if (isCurrentChapterActive) playback.totalChunks else 0,
+            readAlongChunks = readAlongChunks,
             positionMs = positionMs,
             durationMs = durationMs,
             playbackSpeed = if (isThisBookLoaded) playback.playbackSpeed else book.playbackSpeed,
@@ -382,5 +417,13 @@ class PlayerViewModel(
             showVoiceRequiredDialog = controls.showVoiceDialog,
             isLoading = false,
         )
+    }
+
+    private fun fallbackDisplayChunksFor(chapter: ChapterEntity): List<NarrationChunk> {
+        if (cachedFallbackChapterId != chapter.id) {
+            cachedFallbackChapterId = chapter.id
+            cachedFallbackChunks = TextChunker.chunkChapter(chapter.title, chapter.textContent)
+        }
+        return cachedFallbackChunks
     }
 }
