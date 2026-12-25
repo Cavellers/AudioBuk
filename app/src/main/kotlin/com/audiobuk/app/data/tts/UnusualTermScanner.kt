@@ -12,7 +12,7 @@ object UnusualTermScanner {
     private val apostropheNameRegex = Regex("""^[A-Z][a-z]+'[A-Za-z]{2,}$""")
     private val hyphenProperRegex = Regex("""^[A-Z][a-z]+-[A-Za-z]{2,}$""")
     private val unusualClusterRegex = Regex(
-        """(?:kh|zh|dz|tz|qh|kw|sz|aa|ii|uu|ae|ei|oi|ou'|'d|'h|'k|'l|'t|ach$|eides$|onnen$|akis$|etch$)""",
+        """(?:kh|zh|dz|tz|qh|kw|sz|aa|ii|uu|ae|ei|oi|ou'|'d|'h|'k|'l|'t|ach$|yx|yr|th'|sh')""",
         RegexOption.IGNORE_CASE,
     )
     private val possessiveSuffixRegex = Regex("""(?i)'s$""")
@@ -135,10 +135,10 @@ object UnusualTermScanner {
             hint = hint.replace("'", " ")
         }
         hint = hint
-            .replace(Regex("(?i)kwisatz"), "kwee-sahts")
-            .replace(Regex("(?i)muad[ ']?dib"), "mwah-deeb")
             .replace(Regex("(?i)kh"), "k")
+            .replace(Regex("(?i)qh"), "k")
             .replace(Regex("(?i)zh"), "z")
+            .replace(Regex("(?i)tz"), "ts")
             .replace(Regex("(?i)ae"), "ay")
         return hint
     }

@@ -161,6 +161,6 @@ class SettingsViewModel(
 
     companion object {
         private const val SAMPLE_PREVIEW_TEXT =
-            "Twilight settled softly across the quiet dunes."
+            "Evening light settled gently over the quiet harbor."
     }
 }
