@@ -11,11 +11,14 @@ class PronunciationPreviewPlayer(
 ) {
     private var activeTrack: AudioTrack? = null
 
-    suspend fun speakPreview(text: String) = withContext(Dispatchers.Default) {
+    suspend fun speakPreview(
+        text: String,
+        voiceId: String? = null,
+    ) = withContext(Dispatchers.Default) {
         val clean = text.trim()
         if (clean.isEmpty()) return@withContext
 
-        val preview = chapterSynthesizer.synthesizePreview(clean)
+        val preview = chapterSynthesizer.synthesizePreview(text = clean, voiceId = voiceId)
         if (preview.samples.isEmpty()) return@withContext
 
         stop()

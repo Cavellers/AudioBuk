@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
@@ -38,7 +39,6 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Spellcheck
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,6 +70,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -404,67 +406,46 @@ fun PlayerScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TextButton(onClick = { showVoiceSheet = true }) {
-                            Icon(
-                                imageVector = Icons.Filled.RecordVoiceOver,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = " ${uiState.activeVoiceName.ifBlank { "Voice" }}",
-                                maxLines = 1,
-                            )
-                        }
-                        TextButton(onClick = { showSpeedSheet = true }) {
-                            Icon(
-                                imageVector = Icons.Filled.Speed,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(text = String.format(Locale.US, " %.2gx", uiState.playbackSpeed))
-                        }
+                        PlayerActionButton(
+                            icon = Icons.Filled.RecordVoiceOver,
+                            label = uiState.activeVoiceName.ifBlank { "Voice" },
+                            onClick = { showVoiceSheet = true },
+                            modifier = Modifier.weight(1f),
+                        )
+                        PlayerActionButton(
+                            icon = Icons.Filled.Speed,
+                            label = String.format(Locale.US, "%.2gx", uiState.playbackSpeed),
+                            onClick = { showSpeedSheet = true },
+                            modifier = Modifier.weight(1f),
+                        )
                         val sleepLabel = when (val timer = uiState.sleepTimerState) {
-                            SleepTimerState.Off -> " Sleep"
-                            is SleepTimerState.Countdown -> " ${formatPlaybackTime(timer.remainingMs)}"
-                            SleepTimerState.EndOfChapter -> " End ch."
+                            SleepTimerState.Off -> "Sleep"
+                            is SleepTimerState.Countdown -> formatPlaybackTime(timer.remainingMs)
+                            SleepTimerState.EndOfChapter -> "End ch."
                         }
-                        TextButton(
+                        PlayerActionButton(
+                            icon = Icons.Filled.Bedtime,
+                            label = sleepLabel,
                             onClick = { showSleepSheet = true },
-                            colors = if (uiState.sleepTimerState.isActive) {
-                                ButtonDefaults.textButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.primary,
-                                )
+                            highlighted = uiState.sleepTimerState.isActive,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PlayerActionButton(
+                            icon = if (uiState.bookmarks.isNotEmpty()) {
+                                Icons.Filled.Bookmark
                             } else {
-                                ButtonDefaults.textButtonColors()
+                                Icons.Filled.BookmarkAdd
                             },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Bedtime,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(sleepLabel)
-                        }
-                        TextButton(onClick = { showBookmarksSheet = true }) {
-                            Icon(
-                                imageVector = if (uiState.bookmarks.isNotEmpty()) {
-                                    Icons.Filled.Bookmark
-                                } else {
-                                    Icons.Filled.BookmarkAdd
-                                },
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = if (uiState.bookmarks.isNotEmpty()) {
-                                    " (${uiState.bookmarks.size})"
-                                } else {
-                                    " Mark"
-                                },
-                            )
-                        }
+                            label = if (uiState.bookmarks.isNotEmpty()) {
+                                "Marks (${uiState.bookmarks.size})"
+                            } else {
+                                "Bookmark"
+                            },
+                            onClick = { showBookmarksSheet = true },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
@@ -870,6 +851,44 @@ fun PlayerScreen(
                     Text("Cancel")
                 }
             },
+        )
+    }
+}
+
+@Composable
+private fun PlayerActionButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
+) {
+    val contentColor = if (highlighted) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+            tint = contentColor,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

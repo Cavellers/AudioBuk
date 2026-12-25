@@ -4,10 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.audiobuk.app.data.tts.ChapterCacheScheduler
 import com.audiobuk.app.data.tts.ChapterSynthesizer
+import com.audiobuk.app.data.tts.PronunciationPreviewPlayer
 import com.audiobuk.app.data.tts.VoiceDownloadState
 import com.audiobuk.app.data.tts.VoiceModelCatalog
 import com.audiobuk.app.data.tts.VoiceModelManager
 import com.audiobuk.app.data.tts.VoicePackSpec
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +22,7 @@ data class SettingsUiState(
     val selectedVoiceId: String = VoiceModelCatalog.defaultVoice.id,
     val installedPackIds: Set<String> = emptySet(),
     val downloadState: VoiceDownloadState = VoiceDownloadState.Idle,
+    val previewingVoiceId: String? = null,
     val cacheSizeBytes: Long = 0L,
     val statusMessage: String? = null,
 )
@@ -28,25 +31,34 @@ class SettingsViewModel(
     private val voiceModelManager: VoiceModelManager,
     private val chapterSynthesizer: ChapterSynthesizer,
     private val chapterCacheScheduler: ChapterCacheScheduler,
+    private val previewPlayer: PronunciationPreviewPlayer,
 ) : ViewModel() {
     private val cacheSizeBytes = MutableStateFlow(0L)
     private val statusMessage = MutableStateFlow<String?>(null)
+    private val previewingVoiceId = MutableStateFlow<String?>(null)
+    private var previewJob: Job? = null
+
+    private data class SettingsExtraState(
+        val previewingVoiceId: String?,
+        val cacheBytes: Long,
+        val message: String?,
+    )
 
     val uiState: StateFlow<SettingsUiState> =
         combine(
             voiceModelManager.selectedVoiceId,
             voiceModelManager.installedPackIds,
             voiceModelManager.downloadState,
-            cacheSizeBytes,
-            statusMessage,
-        ) { selectedVoiceId, installedPackIds, downloadState, cacheBytes, message ->
+            combine(previewingVoiceId, cacheSizeBytes, statusMessage, ::SettingsExtraState),
+        ) { selectedVoiceId, installedPackIds, downloadState, extra ->
             SettingsUiState(
                 packs = VoiceModelCatalog.packs,
                 selectedVoiceId = selectedVoiceId,
                 installedPackIds = installedPackIds,
                 downloadState = downloadState,
-                cacheSizeBytes = cacheBytes,
-                statusMessage = message,
+                previewingVoiceId = extra.previewingVoiceId,
+                cacheSizeBytes = extra.cacheBytes,
+                statusMessage = extra.message,
             )
         }.stateIn(
             scope = viewModelScope,
@@ -66,6 +78,31 @@ class SettingsViewModel(
         }
     }
 
+    fun previewVoice(voiceId: String) {
+        if (voiceModelManager.resolveInstalledVoice(voiceId) == null) return
+        previewJob?.cancel()
+        previewPlayer.stop()
+        previewJob = viewModelScope.launch {
+            previewingVoiceId.value = voiceId
+            runCatching {
+                previewPlayer.speakPreview(
+                    text = SAMPLE_PREVIEW_TEXT,
+                    voiceId = voiceId,
+                )
+            }.onFailure { error ->
+                statusMessage.value = error.message ?: "Unable to preview voice"
+            }
+            previewingVoiceId.value = null
+        }
+    }
+
+    fun stopPreview() {
+        previewJob?.cancel()
+        previewJob = null
+        previewPlayer.stop()
+        previewingVoiceId.value = null
+    }
+
     fun downloadPack(packId: String) {
         viewModelScope.launch {
             val result = voiceModelManager.downloadPack(packId)
@@ -80,6 +117,7 @@ class SettingsViewModel(
 
     fun deletePack(packId: String) {
         viewModelScope.launch {
+            stopPreview()
             chapterSynthesizer.releaseEngine()
             voiceModelManager.deletePack(packId)
             statusMessage.value = "Voice pack deleted"
@@ -103,5 +141,15 @@ class SettingsViewModel(
     fun clearStatusMessage() {
         statusMessage.value = null
         voiceModelManager.clearDownloadError()
+    }
+
+    override fun onCleared() {
+        stopPreview()
+        super.onCleared()
+    }
+
+    companion object {
+        private const val SAMPLE_PREVIEW_TEXT =
+            "The desert wind shifted across the quiet dunes as twilight settled over the ridge."
     }
 }

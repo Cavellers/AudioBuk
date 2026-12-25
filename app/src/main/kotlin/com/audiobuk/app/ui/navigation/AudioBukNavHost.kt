@@ -119,6 +119,7 @@ fun AudioBukNavHost(
                         voiceModelManager = container.voiceModelManager,
                         chapterSynthesizer = container.chapterSynthesizer,
                         chapterCacheScheduler = container.chapterCacheScheduler,
+                        previewPlayer = container.pronunciationPreviewPlayer,
                     )
                 }
                 SettingsScreen(
