@@ -60,4 +60,23 @@ class TextChunkerTest {
         assertEquals(1, chunks.size)
         assertEquals("Prologue Rain drummed softly on the slate roof.", chunks[0].text)
     }
+
+    @Test
+    fun defaultChunkSizeKeepsChunksCompactForFastPlaybackStart() {
+        val longText = List(8) { idx -> "Sentence number $idx describes the distant mountains under twilight." }
+            .joinToString(" ")
+
+        val chunks = TextChunker.chunkChapter(
+            chapterTitle = "",
+            textContent = longText,
+        )
+
+        assertTrue(chunks.size >= 3)
+        chunks.forEach { chunk ->
+            assertTrue(
+                "Default chunk exceeded max length: ${chunk.text.length}",
+                chunk.text.length <= TextChunker.DEFAULT_MAX_CHARS,
+            )
+        }
+    }
 }

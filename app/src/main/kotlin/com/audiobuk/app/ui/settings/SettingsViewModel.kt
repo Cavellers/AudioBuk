@@ -68,6 +68,9 @@ class SettingsViewModel(
 
     init {
         refreshCacheSize()
+        viewModelScope.launch {
+            runCatching { chapterSynthesizer.warmUp() }
+        }
     }
 
     fun selectVoice(voiceId: String) {
@@ -75,6 +78,9 @@ class SettingsViewModel(
             voiceModelManager.selectVoice(voiceId)
             val voiceName = VoiceModelCatalog.findVoiceById(voiceId)?.displayName ?: "voice"
             statusMessage.value = "Active narrator set to $voiceName"
+            viewModelScope.launch {
+                runCatching { chapterSynthesizer.warmUp(voiceId) }
+            }
         }
     }
 
@@ -109,6 +115,9 @@ class SettingsViewModel(
             result.onSuccess { pack ->
                 chapterSynthesizer.releaseEngine()
                 statusMessage.value = "${pack.displayName} installed"
+                launch {
+                    runCatching { chapterSynthesizer.warmUp() }
+                }
             }.onFailure { error ->
                 statusMessage.value = error.message ?: "Failed to download voice pack"
             }
@@ -118,6 +127,7 @@ class SettingsViewModel(
     fun deletePack(packId: String) {
         viewModelScope.launch {
             stopPreview()
+            previewPlayer.clearCache()
             chapterSynthesizer.releaseEngine()
             voiceModelManager.deletePack(packId)
             statusMessage.value = "Voice pack deleted"
@@ -126,6 +136,7 @@ class SettingsViewModel(
 
     fun clearAudioCache() {
         viewModelScope.launch {
+            previewPlayer.clearCache()
             chapterCacheScheduler.clearAllAudioCache()
             refreshCacheSize()
             statusMessage.value = "Cached chapter audio cleared"
@@ -150,6 +161,6 @@ class SettingsViewModel(
 
     companion object {
         private const val SAMPLE_PREVIEW_TEXT =
-            "The desert wind shifted across the quiet dunes as twilight settled over the ridge."
+            "Twilight settled softly across the quiet dunes."
     }
 }

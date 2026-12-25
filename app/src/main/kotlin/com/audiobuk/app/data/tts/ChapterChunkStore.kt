@@ -24,8 +24,14 @@ class ChapterChunkStore(
             val manifestFile = File(dir, MANIFEST_FILENAME)
             if (!manifestFile.isFile) return emptyMap()
 
+            val lines = manifestFile.readLines()
+            if (lines.firstOrNull()?.trim() != MANIFEST_VERSION_HEADER) {
+                clearChapterDirLocked(dir)
+                return emptyMap()
+            }
+
             val result = LinkedHashMap<Int, CachedAudioChunk>()
-            manifestFile.readLines().forEach { line ->
+            lines.drop(1).forEach { line ->
                 val parts = line.split('\t')
                 if (parts.size == 3) {
                     val index = parts[0].toIntOrNull()
@@ -59,9 +65,14 @@ class ChapterChunkStore(
 
         val tempManifest = File(dir, "$MANIFEST_FILENAME.tmp")
         val targetManifest = File(dir, MANIFEST_FILENAME)
-        val content = existing.values
+        val rows = existing.values
             .sortedBy { it.chunkIndex }
             .joinToString("\n") { "${it.chunkIndex}\t${it.file.name}\t${it.durationMs}" }
+        val content = if (rows.isEmpty()) {
+            MANIFEST_VERSION_HEADER
+        } else {
+            "$MANIFEST_VERSION_HEADER\n$rows"
+        }
 
         tempManifest.writeText(content)
         if (!tempManifest.renameTo(targetManifest)) {
@@ -87,10 +98,19 @@ class ChapterChunkStore(
         }
     }
 
+    private fun clearChapterDirLocked(dir: File) {
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && (file.name.startsWith("chunk_") || file.name.startsWith(MANIFEST_FILENAME))) {
+                file.delete()
+            }
+        }
+    }
+
     private fun sanitizePathSegment(value: String): String =
         value.replace(Regex("""[^a-zA-Z0-9._-]"""), "_")
 
     companion object {
         private const val MANIFEST_FILENAME = "manifest.tsv"
+        private const val MANIFEST_VERSION_HEADER = "#chunk_v2"
     }
 }

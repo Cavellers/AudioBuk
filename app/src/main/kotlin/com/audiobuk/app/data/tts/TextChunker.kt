@@ -8,12 +8,12 @@ data class NarrationChunk(
 )
 
 object TextChunker {
-    private const val DEFAULT_MAX_CHARS = 520
+    const val DEFAULT_MAX_CHARS = 220
     private const val CONTINUATION_PAUSE_MS = 90L
     private const val PARAGRAPH_PAUSE_MS = 300L
     private const val TITLE_PAUSE_MS = 550L
     private const val SCENE_BREAK_PAUSE_MS = 850L
-    private const val SHORT_PARAGRAPH_MERGE_THRESHOLD = 180
+    private const val SHORT_PARAGRAPH_MERGE_THRESHOLD = 95
 
     private val sentenceSplitRegex = Regex("""(?<=[.!?]["”’)\]]?)\s+""")
     private val speakableContentRegex = Regex("""[\p{L}\p{N}]""")
