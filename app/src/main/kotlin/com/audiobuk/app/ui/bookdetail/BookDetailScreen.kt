@@ -383,8 +383,13 @@ fun BookDetailScreen(
                         .height(340.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {
+                    val formattedPreview = remember(chapter.id) {
+                        chapter.textContent
+                            .take(8_000)
+                            .replace(BookTextCleaner.SCENE_BREAK_MARKER, "•   •   •")
+                    }
                     Text(
-                        text = chapter.textContent.take(8_000),
+                        text = formattedPreview,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
