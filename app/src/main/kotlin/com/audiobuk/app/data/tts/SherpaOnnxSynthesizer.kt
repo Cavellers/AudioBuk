@@ -1,5 +1,6 @@
 package com.audiobuk.app.data.tts
 
+import com.audiobuk.app.data.local.entity.PronunciationRuleEntity
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
@@ -39,6 +40,7 @@ interface ChapterSynthesizer {
         chapterTitle: String,
         textContent: String,
         voiceId: String? = null,
+        pronunciationRules: List<PronunciationRuleEntity> = emptyList(),
         onProgress: suspend (completedChunks: Int, totalChunks: Int) -> Unit = { _, _ -> },
     ): SynthesizedChapter
 
@@ -133,16 +135,18 @@ class SherpaOnnxSynthesizer(
         chapterTitle: String,
         textContent: String,
         voiceId: String?,
+        pronunciationRules: List<PronunciationRuleEntity>,
         onProgress: suspend (completedChunks: Int, totalChunks: Int) -> Unit,
     ): SynthesizedChapter = withContext(Dispatchers.Default) {
         val voice = resolveVoice(voiceId)
-        val chunks = TextChunker.chunkChapter(
+        val displayChunks = TextChunker.chunkChapter(
             chapterTitle = chapterTitle,
             textContent = textContent,
         )
-        if (chunks.isEmpty()) {
+        if (displayChunks.isEmpty()) {
             throw IllegalStateException("Chapter has no speakable text.")
         }
+        val chunks = PronunciationProcessor.applyToChunks(displayChunks, pronunciationRules)
 
         var totalDurationMs = 0L
         onProgress(0, chunks.size)

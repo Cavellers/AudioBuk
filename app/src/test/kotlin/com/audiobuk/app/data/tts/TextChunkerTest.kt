@@ -16,6 +16,7 @@ class TextChunkerTest {
 
         assertEquals(2, chunks.size)
         assertEquals("Chapter 1", chunks[0].text)
+        assertTrue(chunks[0].isTitle)
         assertTrue(chunks[0].pauseAfterMs > chunks[1].pauseAfterMs)
         assertEquals("\"Come here,\" she said. \"Why?\" he asked.", chunks[1].text)
     }
@@ -30,7 +31,9 @@ class TextChunkerTest {
         assertEquals(2, chunks.size)
         assertEquals("The desert fell silent.", chunks[0].text)
         assertTrue(chunks[0].pauseAfterMs >= 800L)
+        assertTrue(chunks[0].hasSceneBreakAfter)
         assertEquals("Dawn broke over the ridge.", chunks[1].text)
+        assertTrue(!chunks[1].hasSceneBreakAfter)
     }
 
     @Test

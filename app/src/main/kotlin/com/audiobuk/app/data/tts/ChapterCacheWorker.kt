@@ -77,14 +77,13 @@ class ChapterCacheWorker(
             )
 
             try {
-                val spokenTitle = PronunciationProcessor.apply(chapter.title, pronunciationRules)
-                val spokenBody = PronunciationProcessor.apply(chapter.textContent, pronunciationRules)
                 val result = synthesizer.synthesizeChapter(
                     bookId = bookId,
                     chapterId = chapter.id,
-                    chapterTitle = spokenTitle,
-                    textContent = spokenBody,
+                    chapterTitle = chapter.title,
+                    textContent = chapter.textContent,
                     voiceId = activeVoice.profile.id,
+                    pronunciationRules = pronunciationRules,
                 ) { completed, total ->
                     val pct = if (total > 0) ((completed * 100) / total).coerceIn(0, 100) else 0
                     runCatching {

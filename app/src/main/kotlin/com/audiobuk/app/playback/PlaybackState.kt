@@ -1,5 +1,6 @@
 package com.audiobuk.app.playback
 
+import com.audiobuk.app.data.tts.NarrationChunk
 import kotlin.math.roundToInt
 
 data class PlaybackState(
@@ -20,6 +21,7 @@ data class PlaybackState(
     val currentChunkIndex: Int = 0,
     val totalChunks: Int = 0,
     val cachedChunkCount: Int = 0,
+    val displayChunks: List<NarrationChunk> = emptyList(),
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,

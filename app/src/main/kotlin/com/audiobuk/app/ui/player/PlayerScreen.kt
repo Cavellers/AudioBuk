@@ -1,11 +1,14 @@
 package com.audiobuk.app.ui.player
 
+import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -17,10 +20,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -29,6 +35,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -58,30 +65,40 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.audiobuk.app.data.model.ChapterCacheStatus
+import com.audiobuk.app.data.tts.NarrationChunk
 import com.audiobuk.app.playback.PlaybackSpeedConfig
 import com.audiobuk.app.playback.SleepTimerPresets
 import com.audiobuk.app.playback.SleepTimerState
 import com.audiobuk.app.ui.common.BookCoverImage
 import com.audiobuk.app.ui.common.formatPlaybackTime
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.Locale
 import kotlin.math.abs
 
@@ -96,14 +113,32 @@ fun PlayerScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val currentView = LocalView.current
+    val readerPrefs = remember(context) {
+        context.getSharedPreferences(READER_PREFS_NAME, Context.MODE_PRIVATE)
+    }
 
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var showVoiceSheet by remember { mutableStateOf(false) }
     var showBookmarksSheet by remember { mutableStateOf(false) }
     var showChaptersSheet by remember { mutableStateOf(false) }
+    var showReadAlong by remember { mutableStateOf(false) }
+    var readAlongFontSize by remember {
+        mutableStateOf(
+            ReadAlongFontSize.fromName(readerPrefs.getString(KEY_READ_ALONG_FONT_SIZE, null))
+        )
+    }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableFloatStateOf(0f) }
+
+    DisposableEffect(currentView, showReadAlong, uiState.isPlaying) {
+        currentView.keepScreenOn = showReadAlong && uiState.isPlaying
+        onDispose {
+            currentView.keepScreenOn = false
+        }
+    }
 
     LaunchedEffect(uiState.errorMessage) {
         val err = uiState.errorMessage ?: return@LaunchedEffect
@@ -138,6 +173,19 @@ fun PlayerScreen(
                     }
                 },
                 actions = {
+                    if (uiState.readAlongChunks.isNotEmpty()) {
+                        IconButton(onClick = { showReadAlong = !showReadAlong }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                                contentDescription = if (showReadAlong) "Show cover art" else "Read along",
+                                tint = if (showReadAlong) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
                     uiState.book?.let { activeBook ->
                         IconButton(onClick = { onOpenPronunciations(activeBook.id) }) {
                             Icon(
@@ -203,42 +251,61 @@ fun PlayerScreen(
                         .padding(horizontal = 24.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    BookCoverImage(
-                        coverPath = book.coverPath,
-                        contentDescription = book.title,
-                        modifier = Modifier
-                            .fillMaxWidth(0.56f)
-                            .aspectRatio(0.74f),
-                        shape = MaterialTheme.shapes.extraLarge,
-                        placeholderIcon = Icons.Filled.Headphones,
-                        placeholderIconSize = 80.dp,
-                    )
+                    if (showReadAlong && uiState.readAlongChunks.isNotEmpty()) {
+                        ReadAlongSection(
+                            chapterId = chapter?.id ?: -1L,
+                            chapterTitle = chapter?.title ?: "No chapter selected",
+                            chunks = uiState.readAlongChunks,
+                            activeChunkIndex = uiState.currentChunkIndex,
+                            isChapterActive = uiState.isCurrentChapterActive,
+                            fontSize = readAlongFontSize,
+                            onFontSizeChange = { updated ->
+                                readAlongFontSize = updated
+                                readerPrefs.edit().putString(KEY_READ_ALONG_FONT_SIZE, updated.name).apply()
+                            },
+                            onChunkClick = { chunkIndex -> viewModel.seekToChunk(chunkIndex) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        )
+                    } else {
+                        BookCoverImage(
+                            coverPath = book.coverPath,
+                            contentDescription = book.title,
+                            modifier = Modifier
+                                .fillMaxWidth(0.56f)
+                                .aspectRatio(0.74f),
+                            shape = MaterialTheme.shapes.extraLarge,
+                            placeholderIcon = Icons.Filled.Headphones,
+                            placeholderIconSize = 80.dp,
+                        )
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
 
-                    Text(
-                        text = chapter?.title ?: "No chapter selected",
-                        style = MaterialTheme.typography.titleLarge,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = buildString {
-                            if (uiState.chapters.isNotEmpty()) {
-                                append("Chapter ${uiState.selectedChapterIndex + 1} of ${uiState.chapters.size}")
-                            }
-                            if (book.author.isNotBlank()) {
-                                if (isNotEmpty()) append(" • ")
-                                append(book.author)
-                            }
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                        Text(
+                            text = chapter?.title ?: "No chapter selected",
+                            style = MaterialTheme.typography.titleLarge,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = buildString {
+                                if (uiState.chapters.isNotEmpty()) {
+                                    append("Chapter ${uiState.selectedChapterIndex + 1} of ${uiState.chapters.size}")
+                                }
+                                if (book.author.isNotBlank()) {
+                                    if (isNotEmpty()) append(" • ")
+                                    append(book.author)
+                                }
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
 
                     if (!uiState.hasInstalledVoice) {
                         Spacer(modifier = Modifier.height(12.dp))
@@ -289,7 +356,7 @@ fun PlayerScreen(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
-                    } else if (uiState.totalChunks > 0) {
+                    } else if (uiState.totalChunks > 0 && !showReadAlong) {
                         Spacer(modifier = Modifier.height(8.dp))
                         val statusText = if (uiState.cachedChunkCount >= uiState.totalChunks) {
                             "${uiState.activeVoiceName} • Chapter cached"
@@ -303,7 +370,7 @@ fun PlayerScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(if (showReadAlong) 8.dp else 14.dp))
 
                     Slider(
                         value = sliderValue,
@@ -402,7 +469,11 @@ fun PlayerScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.weight(1f))
+                    if (showReadAlong && uiState.readAlongChunks.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -889,6 +960,228 @@ private fun PlayerActionButton(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private const val READER_PREFS_NAME = "audiobuk_reader_prefs"
+private const val KEY_READ_ALONG_FONT_SIZE = "read_along_font_size"
+
+private enum class ReadAlongFontSize(
+    val shortLabel: String,
+    val fontSizeSp: Int,
+    val lineHeightSp: Int,
+) {
+    SMALL("S", 15, 23),
+    MEDIUM("M", 18, 28),
+    LARGE("L", 21, 33),
+    EXTRA_LARGE("XL", 24, 37);
+
+    fun smaller(): ReadAlongFontSize = entries.getOrElse(ordinal - 1) { this }
+
+    fun larger(): ReadAlongFontSize = entries.getOrElse(ordinal + 1) { this }
+
+    companion object {
+        fun fromName(name: String?): ReadAlongFontSize =
+            entries.firstOrNull { it.name == name } ?: MEDIUM
+    }
+}
+
+@Composable
+private fun ReadAlongSection(
+    chapterId: Long,
+    chapterTitle: String,
+    chunks: List<NarrationChunk>,
+    activeChunkIndex: Int,
+    isChapterActive: Boolean,
+    fontSize: ReadAlongFontSize,
+    onFontSizeChange: (ReadAlongFontSize) -> Unit,
+    onChunkClick: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    var autoFollow by remember(chapterId) { mutableStateOf(true) }
+    var isProgrammaticScroll by remember { mutableStateOf(false) }
+
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { inProgress ->
+                if (inProgress && !isProgrammaticScroll && autoFollow) {
+                    autoFollow = false
+                }
+            }
+    }
+
+    LaunchedEffect(chapterId, activeChunkIndex, autoFollow, chunks.size) {
+        if (!autoFollow || chunks.isEmpty()) return@LaunchedEffect
+        val targetIndex = activeChunkIndex.coerceIn(0, chunks.lastIndex)
+        isProgrammaticScroll = true
+        try {
+            listState.animateScrollToItem(index = targetIndex, scrollOffset = -120)
+        } finally {
+            isProgrammaticScroll = false
+        }
+    }
+
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = chapterTitle,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                TextButton(
+                    onClick = { onFontSizeChange(fontSize.smaller()) },
+                    enabled = fontSize != ReadAlongFontSize.SMALL,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = "A-",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+                Text(
+                    text = fontSize.shortLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+                TextButton(
+                    onClick = { onFontSizeChange(fontSize.larger()) },
+                    enabled = fontSize != ReadAlongFontSize.EXTRA_LARGE,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = "A+",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    itemsIndexed(
+                        items = chunks,
+                        key = { index, _ -> "${chapterId}_$index" },
+                    ) { index, chunk ->
+                        val isHighlighted = isChapterActive && index == activeChunkIndex
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (isHighlighted) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    )
+                                    .clickable {
+                                        autoFollow = true
+                                        onChunkClick(index)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = chunk.text,
+                                    fontSize = if (chunk.isTitle) {
+                                        (fontSize.fontSizeSp + 2).sp
+                                    } else {
+                                        fontSize.fontSizeSp.sp
+                                    },
+                                    lineHeight = if (chunk.isTitle) {
+                                        (fontSize.lineHeightSp + 2).sp
+                                    } else {
+                                        fontSize.lineHeightSp.sp
+                                    },
+                                    fontWeight = when {
+                                        chunk.isTitle -> FontWeight.SemiBold
+                                        isHighlighted -> FontWeight.Medium
+                                        else -> FontWeight.Normal
+                                    },
+                                    color = if (isHighlighted || chunk.isTitle) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                                    },
+                                )
+                            }
+
+                            if (chunk.hasSceneBreakAfter) {
+                                SceneBreakDivider()
+                            }
+                        }
+                    }
+                }
+
+                if (!autoFollow && isChapterActive) {
+                    FilledTonalButton(
+                        onClick = { autoFollow = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MyLocation,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Follow",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SceneBreakDivider(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "•   •   •",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            textAlign = TextAlign.Center,
         )
     }
 }

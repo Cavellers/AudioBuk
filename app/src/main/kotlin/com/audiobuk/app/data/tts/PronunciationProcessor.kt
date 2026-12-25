@@ -37,6 +37,13 @@ object PronunciationProcessor {
         return result
     }
 
+    fun applyToChunks(
+        chunks: List<NarrationChunk>,
+        rules: List<PronunciationRuleEntity>,
+    ): List<NarrationChunk> = chunks.map { chunk ->
+        chunk.copy(text = apply(chunk.text, rules))
+    }
+
     private fun normalizeRomanHeadings(text: String): String =
         romanChapterRegex.replace(text) { match ->
             val label = match.groupValues[1]
