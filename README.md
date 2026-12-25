@@ -2,7 +2,7 @@
 
 AudioBuk is an Android audiobook app that turns downloaded **PDF** and **EPUB** books into offline audiobooks using on-device neural voices.
 
-**Latest Release:** [`v1.0.2`](https://github.com/YacineDib12/AudioBuk/releases/latest)
+**Latest Release:** [`v1.0.2`](https://github.com/Cavellers/AudioBuk/releases/latest)
 
 ## Features
 
@@ -18,7 +18,7 @@ AudioBuk is an Android audiobook app that turns downloaded **PDF** and **EPUB** 
 
 Requires **Android 8.0** or newer. No computer is needed.
 
-1. Open the [**Latest Release (`v1.0.2`)**](https://github.com/YacineDib12/AudioBuk/releases/latest) page in your phone's browser.
+1. Open the [**Latest Release (`v1.0.2`)**](https://github.com/Cavellers/AudioBuk/releases/latest) page in your phone's browser.
 2. Under **Assets**, tap the `AudioBuk-v1.0.2.apk` file to download it.
 3. Open the downloaded file from your browser's Downloads list or your phone's **Files** app.
 4. If Android asks for permission to install apps from that source:
@@ -41,7 +41,7 @@ Requires **Android 8.0** or newer. No computer is needed.
 To receive updates directly on your phone using [Obtainium](https://github.com/ImranR98/Obtainium):
 
 1. Open **Obtainium** and tap **Add App**.
-2. Enter `https://github.com/YacineDib12/AudioBuk` as the App Source URL and tap **Add**.
+2. Enter `https://github.com/Cavellers/AudioBuk` as the App Source URL and tap **Add**.
 
 ---
 
