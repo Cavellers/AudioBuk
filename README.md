@@ -2,7 +2,7 @@
 
 AudioBuk is an Android audiobook app that turns downloaded **PDF** and **EPUB** books into offline audiobooks using on-device neural voices.
 
-**Latest Release:** [`v1.0.3`](https://github.com/Cavellers/AudioBuk/releases/latest)
+**Latest Release:** [`v1.0.4`](https://github.com/Cavellers/AudioBuk/releases/latest)
 
 ## Features
 
@@ -18,8 +18,8 @@ AudioBuk is an Android audiobook app that turns downloaded **PDF** and **EPUB** 
 
 Requires **Android 8.0** or newer. No computer is needed.
 
-1. Open the [**Latest Release (`v1.0.3`)**](https://github.com/Cavellers/AudioBuk/releases/latest) page in your phone's browser.
-2. Under **Assets**, tap the `AudioBuk-v1.0.3.apk` file to download it.
+1. Open the [**Latest Release (`v1.0.4`)**](https://github.com/Cavellers/AudioBuk/releases/latest) page in your phone's browser.
+2. Under **Assets**, tap the `AudioBuk-v1.0.4.apk` file to download it.
 3. Open the downloaded file from your browser's Downloads list or your phone's **Files** app.
 4. If Android asks for permission to install apps from that source:
    - Tap **Settings** on the prompt.
@@ -46,6 +46,11 @@ To receive updates directly on your phone using [Obtainium](https://github.com/I
 ---
 
 ## Release History
+
+### `v1.0.4`
+- Pre-warms the active offline voice model in the background at launch and when switching voices so playback and previews start faster.
+- Caches voice preview clips on-device for instant repeat previews in **Settings**, with a tighter sample line for faster first playback.
+- Uses more compact narration segments and parallelized playback startup to cut wait time when starting a book, seeking, or switching narrators mid-chapter.
 
 ### `v1.0.3`
 - Added offline voice sample previews directly in **Settings** so you can audition installed voices without opening a book.
