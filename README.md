@@ -2,7 +2,7 @@
 
 AudioBuk is an Android audiobook app that turns downloaded **PDF** and **EPUB** books into offline audiobooks using on-device neural voices.
 
-**Latest Release:** [`v1.0.4`](https://github.com/Cavellers/AudioBuk/releases/latest)
+**Latest Release:** [`v1.0.5`](https://github.com/Cavellers/AudioBuk/releases/latest)
 
 ## Features
 
@@ -10,7 +10,7 @@ AudioBuk is an Android audiobook app that turns downloaded **PDF** and **EPUB** 
 - **Expressive offline voices:** Download free US and UK English neural voices — including the **Kokoro Expressive Pack** (11 narrators in one download) or lightweight fast voices — preview them directly in Settings, and listen completely offline.
 - **Instant rolling playback & live voice switching:** Start listening to any chapter within seconds while upcoming segments buffer in the background, and switch narrator voices mid-chapter without losing your place.
 - **Book pronunciation assistant:** Automatically scans imported books for unusual names and sci-fi/fantasy terms, lets you preview how the narrator pronounces them, and saves per-book phonetic fixes.
-- **Audiobook player:** Background playback with lock-screen and Bluetooth controls, skip back/forward (`15s` / `30s`), playback speed (`0.5x` – `3.0x`), automatic resume, sleep timer (countdown or end of chapter), and bookmarks with notes.
+- **Audiobook player & Read-Along:** Background playback with lock-screen and Bluetooth controls, inline **Read-Along mode** with live sentence highlighting, tap-to-seek, adjustable font size (`A-` / `A+`), and clean scene dividers, plus skip back/forward (`15s` / `30s`), playback speed (`0.5x` – `3.0x`), automatic resume, sleep timer (countdown or end of chapter), and bookmarks with notes.
 
 ---
 
@@ -18,8 +18,8 @@ AudioBuk is an Android audiobook app that turns downloaded **PDF** and **EPUB** 
 
 Requires **Android 8.0** or newer. No computer is needed.
 
-1. Open the [**Latest Release (`v1.0.4`)**](https://github.com/Cavellers/AudioBuk/releases/latest) page in your phone's browser.
-2. Under **Assets**, tap the `AudioBuk-v1.0.4.apk` file to download it.
+1. Open the [**Latest Release (`v1.0.5`)**](https://github.com/Cavellers/AudioBuk/releases/latest) page in your phone's browser.
+2. Under **Assets**, tap the `AudioBuk-v1.0.5.apk` file to download it.
 3. Open the downloaded file from your browser's Downloads list or your phone's **Files** app.
 4. If Android asks for permission to install apps from that source:
    - Tap **Settings** on the prompt.
@@ -46,6 +46,11 @@ To receive updates directly on your phone using [Obtainium](https://github.com/I
 ---
 
 ## Release History
+
+### `v1.0.5`
+- Added inline **Read-Along mode** in the player with live-highlighted segments synced to audio, tap-to-seek to any line, smooth auto-follow with a quick **Follow** button, persisted **A- / A+** font size controls, and clean `• • •` scene dividers.
+- Improved EPUB chapter parsing to stitch together unlabeled continuation splits, detect `= = =` and horizontal-rule scene dividers, and automatically divide oversized multi-hour sections into manageable ~25-minute parts.
+- Generalized unusual-term pronunciation detection across all books and genres.
 
 ### `v1.0.4`
 - Pre-warms the active offline voice model in the background at launch and when switching voices so playback and previews start faster.
