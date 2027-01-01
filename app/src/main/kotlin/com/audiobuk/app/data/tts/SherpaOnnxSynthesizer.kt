@@ -235,6 +235,8 @@ class SherpaOnnxSynthesizer(
                     voices = voice.voicesPath,
                     tokens = voice.tokensPath,
                     dataDir = voice.dataDirPath,
+                    lexicon = voice.lexiconPath,
+                    lang = voice.lang,
                     lengthScale = 1.0f,
                 ),
                 numThreads = threads,

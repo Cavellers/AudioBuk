@@ -111,6 +111,6 @@ class ChapterChunkStore(
 
     companion object {
         private const val MANIFEST_FILENAME = "manifest.tsv"
-        private const val MANIFEST_VERSION_HEADER = "#chunk_v2"
+        private const val MANIFEST_VERSION_HEADER = "#chunk_v3"
     }
 }
