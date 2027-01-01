@@ -75,6 +75,18 @@ class VoiceModelManager(
             ""
         }
 
+        val lexiconPath = if (pack.engineType == VoiceEngineType.KOKORO) {
+            findFileRecursive(dir) { it.isFile && it.name == "lexicon-us-en.txt" }?.absolutePath.orEmpty()
+        } else {
+            ""
+        }
+
+        val lang = if (pack.engineType == VoiceEngineType.KOKORO && lexiconPath.isNotEmpty()) {
+            "en"
+        } else {
+            ""
+        }
+
         return InstalledVoiceFiles(
             profile = profile,
             pack = pack,
@@ -82,6 +94,8 @@ class VoiceModelManager(
             tokensPath = tokensFile.absolutePath,
             dataDirPath = espeakDir.absolutePath,
             voicesPath = voicesPath,
+            lexiconPath = lexiconPath,
+            lang = lang,
         )
     }
 
@@ -312,6 +326,6 @@ class VoiceModelManager(
         private const val PREFS_NAME = "audiobuk_prefs"
         private const val KEY_SELECTED_VOICE = "selected_voice_model_id"
         private const val MAX_ARCHIVE_ENTRIES = 5_000
-        private const val MAX_EXTRACTED_BYTES = 350L * 1024L * 1024L
+        private const val MAX_EXTRACTED_BYTES = 650L * 1024L * 1024L
     }
 }
