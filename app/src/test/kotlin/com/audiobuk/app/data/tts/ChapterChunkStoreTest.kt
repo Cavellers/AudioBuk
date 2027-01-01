@@ -41,19 +41,19 @@ class ChapterChunkStoreTest {
     }
 
     @Test
-    fun invalidatesLegacyUnversionedManifestAndRebuildsCleanly() {
+    fun invalidatesOutdatedManifestVersionsAndRebuildsCleanly() {
         val store = ChapterChunkStore(tempFolder.newFolder("legacy_cache"))
-        val dir = store.chapterDir(2L, "kokoro-af_heart", 20L).apply { mkdirs() }
+        val dir = store.chapterDir(2L, "kokoro-multi-lang-v1_0:3", 20L).apply { mkdirs() }
         val legacyChunk = File(dir, "chunk_0000.m4a").apply { writeBytes(byteArrayOf(9, 8, 7)) }
-        File(dir, "manifest.tsv").writeText("0\tchunk_0000.m4a\t4200")
+        File(dir, "manifest.tsv").writeText("#chunk_v2\n0\tchunk_0000.m4a\t4200")
 
-        assertTrue(store.loadCachedChunks(2L, "kokoro-af_heart", 20L).isEmpty())
+        assertTrue(store.loadCachedChunks(2L, "kokoro-multi-lang-v1_0:3", 20L).isEmpty())
         assertFalse(legacyChunk.exists())
 
         val freshChunk = File(dir, "chunk_0000.m4a").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
-        store.recordChunk(2L, "kokoro-af_heart", 20L, 0, freshChunk, 1_900L)
+        store.recordChunk(2L, "kokoro-multi-lang-v1_0:3", 20L, 0, freshChunk, 1_900L)
 
-        val loaded = store.getCachedChunk(2L, "kokoro-af_heart", 20L, 0)
+        val loaded = store.getCachedChunk(2L, "kokoro-multi-lang-v1_0:3", 20L, 0)
         assertNotNull(loaded)
         assertEquals(1_900L, loaded!!.durationMs)
     }

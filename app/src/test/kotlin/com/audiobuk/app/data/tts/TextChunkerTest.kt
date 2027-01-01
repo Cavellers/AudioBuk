@@ -65,8 +65,8 @@ class TextChunkerTest {
     }
 
     @Test
-    fun defaultChunkSizeKeepsChunksCompactForFastPlaybackStart() {
-        val longText = List(8) { idx -> "Sentence number $idx describes the distant mountains under twilight." }
+    fun adaptiveChunkingStartsCompactAndUsesExpressiveFollowUpChunks() {
+        val longText = List(12) { idx -> "Sentence number $idx describes the distant mountains under twilight." }
             .joinToString(" ")
 
         val chunks = TextChunker.chunkChapter(
@@ -75,6 +75,14 @@ class TextChunkerTest {
         )
 
         assertTrue(chunks.size >= 3)
+        assertTrue(
+            "Opening chunk exceeded fast-start limit: ${chunks.first().text.length}",
+            chunks.first().text.length <= TextChunker.FIRST_CHUNK_MAX_CHARS,
+        )
+        assertTrue(
+            "Expected follow-up chunks to group multiple sentences beyond fast-start limit",
+            chunks.drop(1).any { it.text.length > TextChunker.FIRST_CHUNK_MAX_CHARS },
+        )
         chunks.forEach { chunk ->
             assertTrue(
                 "Default chunk exceeded max length: ${chunk.text.length}",

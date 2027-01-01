@@ -10,12 +10,13 @@ data class NarrationChunk(
 )
 
 object TextChunker {
-    const val DEFAULT_MAX_CHARS = 220
+    const val DEFAULT_MAX_CHARS = 420
+    const val FIRST_CHUNK_MAX_CHARS = 180
     private const val CONTINUATION_PAUSE_MS = 90L
     private const val PARAGRAPH_PAUSE_MS = 300L
     private const val TITLE_PAUSE_MS = 550L
     private const val SCENE_BREAK_PAUSE_MS = 850L
-    private const val SHORT_PARAGRAPH_MERGE_THRESHOLD = 95
+    private const val SHORT_PARAGRAPH_MERGE_THRESHOLD = 160
 
     private val sentenceSplitRegex = Regex("""(?<=[.!?]["”’)\]]?)\s+""")
     private val speakableContentRegex = Regex("""[\p{L}\p{N}]""")
@@ -24,10 +25,12 @@ object TextChunker {
         chapterTitle: String,
         textContent: String,
         maxChars: Int = DEFAULT_MAX_CHARS,
+        firstChunkMaxChars: Int = FIRST_CHUNK_MAX_CHARS,
     ): List<NarrationChunk> {
         val result = mutableListOf<NarrationChunk>()
         val cleanTitle = chapterTitle.trim()
         val cleanBody = textContent.trim()
+        val effectiveFirstMax = firstChunkMaxChars.coerceIn(60, maxChars)
 
         if (cleanTitle.isNotEmpty() &&
             speakableContentRegex.containsMatchIn(cleanTitle) &&
@@ -49,6 +52,7 @@ object TextChunker {
             .filter { it.isNotEmpty() }
 
         val groupedBlocks = mergeShortConsecutiveParagraphs(rawBlocks, maxChars)
+        var hasEmittedBodyChunk = false
 
         for (block in groupedBlocks) {
             if (block == BookTextCleaner.SCENE_BREAK_MARKER) {
@@ -66,7 +70,12 @@ object TextChunker {
 
             if (!speakableContentRegex.containsMatchIn(block)) continue
 
-            val parts = splitParagraph(block, maxChars).filter { speakableContentRegex.containsMatchIn(it) }
+            val parts = splitParagraph(
+                paragraph = block,
+                maxChars = maxChars,
+                firstPartMaxChars = if (!hasEmittedBodyChunk) effectiveFirstMax else maxChars,
+            ).filter { speakableContentRegex.containsMatchIn(it) }
+
             parts.forEachIndexed { index, chunkText ->
                 val pause = if (index == parts.lastIndex) {
                     PARAGRAPH_PAUSE_MS
@@ -74,6 +83,7 @@ object TextChunker {
                     CONTINUATION_PAUSE_MS
                 }
                 result.add(NarrationChunk(text = chunkText, pauseAfterMs = pause))
+                hasEmittedBodyChunk = true
             }
         }
 
@@ -125,9 +135,13 @@ object TextChunker {
         return merged
     }
 
-    private fun splitParagraph(paragraph: String, maxChars: Int): List<String> {
+    private fun splitParagraph(
+        paragraph: String,
+        maxChars: Int,
+        firstPartMaxChars: Int = maxChars,
+    ): List<String> {
         val normalized = paragraph.replace(Regex("""\s+"""), " ").trim()
-        if (normalized.length <= maxChars) return listOf(normalized)
+        if (normalized.length <= firstPartMaxChars) return listOf(normalized)
 
         val sentences = sentenceSplitRegex.split(normalized)
             .map { it.trim() }
@@ -136,16 +150,24 @@ object TextChunker {
         val chunks = mutableListOf<String>()
         val current = StringBuilder()
 
+        fun activeLimit(): Int = if (chunks.isEmpty()) firstPartMaxChars else maxChars
+
         for (sentence in sentences) {
-            if (sentence.length > maxChars) {
+            val limit = activeLimit()
+            if (sentence.length > limit) {
                 if (current.isNotEmpty()) {
                     chunks.add(current.toString())
                     current.clear()
                 }
-                chunks.addAll(splitOversizedSentence(sentence, maxChars))
+                val splitLimit = activeLimit()
+                if (sentence.length > splitLimit) {
+                    chunks.addAll(splitOversizedSentence(sentence, splitLimit))
+                } else {
+                    current.append(sentence)
+                }
             } else if (current.isEmpty()) {
                 current.append(sentence)
-            } else if (current.length + 1 + sentence.length <= maxChars) {
+            } else if (current.length + 1 + sentence.length <= limit) {
                 current.append(' ').append(sentence)
             } else {
                 chunks.add(current.toString())
